@@ -1,0 +1,11 @@
+Place your exported Teachable Machine Pose (TensorFlow.js) model files in this folder:
+
+1. model.json
+2. metadata.json
+3. weights.bin
+
+How to export from Teachable Machine:
+1. Open your Pose Project in Teachable Machine.
+2. Click "Export Model" -> select the "TensorFlow.js" tab.
+3. Select "Download" and click "Download my model".
+4. Unzip the downloaded archive and copy model.json, metadata.json, and weights.bin into this my_model/ directory.

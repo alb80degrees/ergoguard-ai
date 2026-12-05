@@ -1,20 +1,22 @@
 // ============================================================================
-// ErgoGuard AI Configuration (Phase 2 Baseline -> Phase 3 Iteration Ready)
+// ErgoGuard AI Configuration (Phase 3 v2 Refined)
 // ============================================================================
 const CONFIG = {
-  // Local model directory (default). To use a Teachable Machine cloud link instead,
-  // paste your exported URL here, e.g. "https://teachablemachine.withgoogle.com/models/YOUR_ID/"
+  // Active Teachable Machine Pose cloud URL (change to "./my_model/" if local model files are placed in my_model/)
   MODEL_URL: "https://teachablemachine.withgoogle.com/models/Af3zj9XG9/",
-  MODEL_VERSION: "v1 (Baseline)",
-  CONFIDENCE_THRESHOLD: 0.50, // Phase 2 v1 baseline; change to 0.75 in Phase 3 v2
-  ENABLE_SMOOTHING: false,    // Phase 2 v1 baseline; change to true in Phase 3 v2 for 5-frame moving average
+  MODEL_VERSION: "v2 (Refined)",
+  CONFIDENCE_THRESHOLD: 0.75, // Suppress posture labels and show Uncertain state below 75%
+  ENABLE_SMOOTHING: true,     // 5-frame moving average across class probabilities
   SMOOTHING_WINDOW: 5,
+  ENABLE_GEOMETRIC_ASSIST: true, // Hybrid PoseNet keypoint tie-breaker and multi-angle support
   DRIFT_ALERT_SECONDS: 10
 };
 
+const CALIBRATION_TARGET_FRAMES = 10;
+
 // Class mapping for display names, semantic tone, and ergonomic next actions
 const POSTURE_CLASSES = {
-  "01_Upright_Neutral": {
+  "01_Upright_Natural": {
     label: "Upright",
     tone: "ok",
     isDrift: false,
@@ -40,14 +42,546 @@ const POSTURE_CLASSES = {
   }
 };
 
-// Normalize alternate Teachable Machine class names if slightly varied during training
+// Alias 01_Upright_Neutral if older v1 metadata is loaded
+POSTURE_CLASSES["01_Upright_Neutral"] = POSTURE_CLASSES["01_Upright_Natural"];
+
+function resolveCanonicalPostureKey(rawClassName) {
+  if (
+    rawClassName === "01_Upright_Natural" ||
+    rawClassName === "02_Forward_Head" ||
+    rawClassName === "03_Slouched_Back" ||
+    rawClassName === "04_Side_Lean"
+  ) {
+    return rawClassName;
+  }
+  const normalized = String(rawClassName || "").toLowerCase();
+  if (
+    normalized.includes("upright") ||
+    normalized.includes("natural") ||
+    normalized.includes("neutral")
+  ) {
+    return "01_Upright_Natural";
+  }
+  if (normalized.includes("forward") || normalized.includes("head")) {
+    return "02_Forward_Head";
+  }
+  if (normalized.includes("slouch")) {
+    return "03_Slouched_Back";
+  }
+  if (normalized.includes("side") || normalized.includes("lean")) {
+    return "04_Side_Lean";
+  }
+  return "02_Forward_Head";
+}
+
+// ============================================================================
+// Side-View Desk ASCII Frames (Strict 9 lines tall x 30 chars wide per frame)
+// ============================================================================
+const ASCII_FRAMES = {
+  Idle: [
+    [
+      "                              ",
+      "                      ( )     ",
+      "   |                   )      ",
+      "   |             /            ",
+      "   |         ___/     |_|)    ",
+      "   |        ================  ",
+      "   |====     |            |   ",
+      "     |       |            |   ",
+      "    _|_      |            |   "
+    ],
+    [
+      "                              ",
+      "                      ) (     ",
+      "   |                  (       ",
+      "   |             /            ",
+      "   |         ___/     |_|)    ",
+      "   |        ================  ",
+      "   |====     |            |   ",
+      "     |       |            |   ",
+      "    _|_      |            |   "
+    ],
+    [
+      "                              ",
+      "                      ( )     ",
+      "   |                    )     ",
+      "   |             /            ",
+      "   |         ___/     |_|)    ",
+      "   |        ================  ",
+      "   |====     |            |   ",
+      "     |       |            |   ",
+      "    _|_      |            |   "
+    ]
+  ],
+
+  "01_Upright_Natural": [
+    [
+      "                              ",
+      "     ___              ( )     ",
+      "   | (o >              )      ",
+      "   |  |          /            ",
+      "   |  |\\____.___/     |_|)    ",
+      "   |  |___  ================  ",
+      "   |====  \\  |            |   ",
+      "     |    |  |            |   ",
+      "    _|_   |__|            |   "
+    ],
+    [
+      "                              ",
+      "     ___              ) (     ",
+      "   | (o >             (       ",
+      "   |  |          /            ",
+      "   |  |\\____'___/     |_|)    ",
+      "   |  |___  ================  ",
+      "   |====  \\  |            |   ",
+      "     |    |  |            |   ",
+      "    _|_   |__|            |   "
+    ],
+    [
+      "                              ",
+      "     ___              ( )     ",
+      "   | (- >               )     ",
+      "   |  |          /            ",
+      "   |  |\\____.___/     |_|)    ",
+      "   |  |___  ================  ",
+      "   |====  \\  |            |   ",
+      "     |    |  |            |   ",
+      "    _|_   |__|            |   "
+    ]
+  ],
+
+  "02_Forward_Head": [
+    [
+      "                              ",
+      "        ___           ( )     ",
+      "   |   (> >            )      ",
+      "   |  _/         /            ",
+      "   |  |\\____.___/     |_|)    ",
+      "   |  |___  ================  ",
+      "   |====  \\  |            |   ",
+      "     |    |  |            |   ",
+      "    _|_   |__|            |   "
+    ],
+    [
+      "                              ",
+      "         ___          ) (     ",
+      "   |  ~ (> >          (       ",
+      "   |  __/        /            ",
+      "   |  |\\____.___/     |_|)    ",
+      "   |  |___  ================  ",
+      "   |====  \\  |            |   ",
+      "     |    |  |            |   ",
+      "    _|_   |__|            |   "
+    ],
+    [
+      "                              ",
+      "         ___          ( )     ",
+      "   |   ~(- >            )     ",
+      "   |  __/        /            ",
+      "   |  |\\____.___/     |_|)    ",
+      "   |  |___  ================  ",
+      "   |====  \\  |            |   ",
+      "     |    |  |            |   ",
+      "    _|_   |__|            |   "
+    ]
+  ],
+
+  "03_Slouched_Back": [
+    [
+      "                              ",
+      "                      ( )     ",
+      "   |    ___            )      ",
+      "   |   / (o >    /            ",
+      "   |  (   \\__.__/     |_|)    ",
+      "   |   \\___ ================  ",
+      "   |====   \\ |            |   ",
+      "     |     | |            |   ",
+      "    _|_    |_|            |   "
+    ],
+    [
+      "                              ",
+      "                      ) (     ",
+      "   |    ___           (       ",
+      "   |   / (- > .  /            ",
+      "   |  (   \\__.__/     |_|)    ",
+      "   |   \\___ ================  ",
+      "   |====   \\ |            |   ",
+      "     |     | |            |   ",
+      "    _|_    |_|            |   "
+    ],
+    [
+      "                              ",
+      "                      ( )     ",
+      "   |    ___             )     ",
+      "   |   / (= >    /            ",
+      "   |  (   \\__.__/     |_|)    ",
+      "   |   \\___ ================  ",
+      "   |====   \\ |            |   ",
+      "     |     | |            |   ",
+      "    _|_    |_|            |   "
+    ]
+  ],
+
+  "04_Side_Lean": [
+    [
+      "                              ",
+      "                      ( )     ",
+      "   |      ___          )      ",
+      "   |     (o >    /            ",
+      "   |     / |)___/     |_|)    ",
+      "   |    /__ ================  ",
+      "   |====  \\  |            |   ",
+      "     |    |  |            |   ",
+      "    _|_   |__|            |   "
+    ],
+    [
+      "                              ",
+      "                      ) (     ",
+      "   |      ___         (       ",
+      "   |     (o_>    /            ",
+      "   |     / /)___/     |_|)    ",
+      "   |    /__ ================  ",
+      "   |====  \\  |            |   ",
+      "     |    |  |            |   ",
+      "    _|_   |__|            |   "
+    ],
+    [
+      "                              ",
+      "                      ( )     ",
+      "   |      ___           )     ",
+      "   |     (- >    /            ",
+      "   |     / |)___/     |_|)    ",
+      "   |    /__ ================  ",
+      "   |====  \\  |            |   ",
+      "     |    |  |            |   ",
+      "    _|_   |__|            |   "
+    ]
+  ],
+
+  Uncertain: [
+    [
+      "                              ",
+      "     ___  ?           ( )     ",
+      "   | (o >              )      ",
+      "   |  |          /            ",
+      "   |  |\\___  ___/     |_|)    ",
+      "   |  |___  ================  ",
+      "   |====  \\  |            |   ",
+      "     |    |  |            |   ",
+      "    _|_   |__|            |   "
+    ],
+    [
+      "          ?                   ",
+      "     ___              ) (     ",
+      "   | (o_>             (       ",
+      "   |  |          /            ",
+      "   |  |\\___  ___/     |_|)    ",
+      "   |  |___  ================  ",
+      "   |====  \\  |            |   ",
+      "     |    |  |            |   ",
+      "    _|_   |__|            |   "
+    ],
+    [
+      "          ?                   ",
+      "     ___              ( )     ",
+      "   | (- >               )     ",
+      "   |  |          /            ",
+      "   |  |\\___  ___/     |_|)    ",
+      "   |  |___  ================  ",
+      "   |====  \\  |            |   ",
+      "     |    |  |            |   ",
+      "    _|_   |__|            |   "
+    ]
+  ],
+
+  Transition_Reset: [
+    [
+      "         +                    ",
+      "     ___              ( )     ",
+      "   | (^ >              )      ",
+      "   |  |          /            ",
+      "   |  |\\___  ___/     |_|)    ",
+      "   |  |___  ================  ",
+      "   |====  \\  |            |   ",
+      "     |    |  |            |   ",
+      "    _|_   |__|            |   "
+    ],
+    [
+      "          +                   ",
+      "     ___              ) (     ",
+      "   | (o >             (       ",
+      "   |  |          /            ",
+      "   |  |\\____.___/     |_|)    ",
+      "   |  |___  ================  ",
+      "   |====  \\  |            |   ",
+      "     |    |  |            |   ",
+      "    _|_   |__|            |   "
+    ]
+  ]
+};
+
+// ============================================================================
+// AsciiCompanion Controller (Calm 550ms tactile loop + Transition_Reset)
+// ============================================================================
+function createAsciiCompanion() {
+  const POOR_STATES = {
+    "02_Forward_Head": true,
+    "03_Slouched_Back": true,
+    "04_Side_Lean": true
+  };
+
+  let stageEl = null;
+  let landingEl = null;
+  let currentState = "Idle";
+  let isTransitioning = false;
+  let frameIndex = 0;
+  let landingFrameIndex = 0;
+  let loopTimerId = null;
+  let transitionTimerId = null;
+  let landingTimerId = null;
+  let driftAlertActive = false;
+  let sessionActive = false;
+  let reducedMotion = false;
+
+  function checkReducedMotion() {
+    if (typeof window !== "undefined" && typeof window.matchMedia === "function") {
+      return Boolean(window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+    }
+    return false;
+  }
+
+  function clearWorkspaceTimers() {
+    if (loopTimerId) {
+      window.clearInterval(loopTimerId);
+      loopTimerId = null;
+    }
+    if (transitionTimerId) {
+      window.clearTimeout(transitionTimerId);
+      transitionTimerId = null;
+    }
+  }
+
+  function clearLandingTimer() {
+    if (landingTimerId) {
+      window.clearInterval(landingTimerId);
+      landingTimerId = null;
+    }
+  }
+
+  function getToneClass(stateKey) {
+    if (stateKey === "01_Upright_Natural" || stateKey === "Transition_Reset") {
+      return "ascii-ok";
+    }
+    if (POOR_STATES[stateKey]) {
+      return "ascii-alert";
+    }
+    if (stateKey === "Uncertain") {
+      return "ascii-muted";
+    }
+    return "";
+  }
+
+  function applyStageColor(stateKey) {
+    if (!stageEl) {
+      return;
+    }
+    stageEl.classList.remove("ascii-ok", "ascii-alert", "ascii-muted");
+    const cls = getToneClass(stateKey);
+    if (cls) {
+      stageEl.classList.add(cls);
+    }
+  }
+
+  function buildFrameText(lines, injectDriftMarker, tickIndex) {
+    if (!injectDriftMarker) {
+      return lines.join("\n");
+    }
+    const copy = lines.slice();
+    // Subtle '!' pulse beside the chair/figure while 10s posture drift alert is active
+    const alertRow = !reducedMotion && tickIndex % 2 === 1 ? 1 : 2;
+    const targetLine = copy[alertRow] || "";
+    if (targetLine.length >= 3) {
+      copy[alertRow] = " ! " + targetLine.slice(3);
+    }
+    return copy.join("\n");
+  }
+
+  function renderWorkspaceFrame(framesKey, idx) {
+    if (!stageEl) {
+      return;
+    }
+    const frames = ASCII_FRAMES[framesKey] || ASCII_FRAMES.Idle;
+    const safeIdx = idx % frames.length;
+    const showMarker = driftAlertActive && Boolean(POOR_STATES[currentState]);
+    stageEl.textContent = buildFrameText(frames[safeIdx], showMarker, safeIdx);
+  }
+
+  function renderLandingFrame(idx) {
+    if (!landingEl) {
+      return;
+    }
+    const frames = ASCII_FRAMES.Idle;
+    const safeIdx = idx % frames.length;
+    landingEl.textContent = frames[safeIdx].join("\n");
+  }
+
+  function startLandingLoop() {
+    clearLandingTimer();
+    landingFrameIndex = 0;
+    renderLandingFrame(0);
+    if (reducedMotion || sessionActive) {
+      return;
+    }
+    landingTimerId = window.setInterval(function () {
+      landingFrameIndex = (landingFrameIndex + 1) % ASCII_FRAMES.Idle.length;
+      renderLandingFrame(landingFrameIndex);
+    }, 550);
+  }
+
+  function startLoop(stateKey) {
+    clearWorkspaceTimers();
+    isTransitioning = false;
+    frameIndex = 0;
+    applyStageColor(stateKey);
+    renderWorkspaceFrame(stateKey, 0);
+
+    if (reducedMotion || !sessionActive) {
+      return;
+    }
+
+    const frames = ASCII_FRAMES[stateKey] || ASCII_FRAMES.Idle;
+    loopTimerId = window.setInterval(function () {
+      frameIndex = (frameIndex + 1) % frames.length;
+      renderWorkspaceFrame(stateKey, frameIndex);
+    }, 550);
+  }
+
+  function playResetTransition() {
+    clearWorkspaceTimers();
+    isTransitioning = true;
+    applyStageColor("Transition_Reset");
+    renderWorkspaceFrame("Transition_Reset", 0);
+
+    transitionTimerId = window.setTimeout(function () {
+      if (!sessionActive || currentState !== "01_Upright_Natural") {
+        return;
+      }
+      renderWorkspaceFrame("Transition_Reset", 1);
+
+      transitionTimerId = window.setTimeout(function () {
+        isTransitioning = false;
+        transitionTimerId = null;
+        if (sessionActive && currentState === "01_Upright_Natural") {
+          startLoop("01_Upright_Natural");
+        }
+      }, 350);
+    }, 350);
+  }
+
+  return {
+    init: function (workspacePre, landingPre) {
+      stageEl = workspacePre;
+      landingEl = landingPre;
+      reducedMotion = checkReducedMotion();
+
+      if (typeof window !== "undefined" && typeof window.matchMedia === "function") {
+        const mq = window.matchMedia("(prefers-reduced-motion: reduce)");
+        const onChange = function (e) {
+          reducedMotion = Boolean(e.matches);
+          if (sessionActive) {
+            startLoop(currentState);
+          } else {
+            clearWorkspaceTimers();
+            renderWorkspaceFrame("Idle", 0);
+            startLandingLoop();
+          }
+        };
+        if (typeof mq.addEventListener === "function") {
+          mq.addEventListener("change", onChange);
+        }
+      }
+
+      applyStageColor("Idle");
+      renderWorkspaceFrame("Idle", 0);
+      startLandingLoop();
+    },
+
+    startSession: function () {
+      sessionActive = true;
+      driftAlertActive = false;
+      clearLandingTimer();
+      renderLandingFrame(0);
+      currentState = "Uncertain";
+      startLoop("Uncertain");
+    },
+
+    setState: function (newState) {
+      if (!ASCII_FRAMES[newState]) {
+        return;
+      }
+      if (newState === currentState) {
+        return;
+      }
+
+      const previousState = currentState;
+      currentState = newState;
+
+      if (!sessionActive) {
+        applyStageColor(newState);
+        renderWorkspaceFrame(newState, 0);
+        return;
+      }
+
+      // Play charming 2-frame shoulder-roll reset (~700ms) when recovering from poor posture
+      if (
+        !reducedMotion &&
+        Boolean(POOR_STATES[previousState]) &&
+        newState === "01_Upright_Natural"
+      ) {
+        playResetTransition();
+        return;
+      }
+
+      startLoop(newState);
+    },
+
+    setDriftAlert: function (isActive) {
+      const next = Boolean(isActive);
+      if (next === driftAlertActive) {
+        return;
+      }
+      driftAlertActive = next;
+      if (sessionActive && !isTransitioning) {
+        renderWorkspaceFrame(currentState, reducedMotion ? 0 : frameIndex);
+      }
+    },
+
+    stopSession: function () {
+      sessionActive = false;
+      driftAlertActive = false;
+      isTransitioning = false;
+      currentState = "Idle";
+      clearWorkspaceTimers();
+      applyStageColor("Idle");
+      renderWorkspaceFrame("Idle", 0);
+      startLandingLoop();
+    }
+  };
+}
+
+const asciiCompanion = createAsciiCompanion();
+
 function resolvePostureMeta(rawClassName) {
   if (POSTURE_CLASSES[rawClassName]) {
     return POSTURE_CLASSES[rawClassName];
   }
   const normalized = String(rawClassName || "").toLowerCase();
-  if (normalized.includes("upright") || normalized.includes("neutral")) {
-    return POSTURE_CLASSES["01_Upright_Neutral"];
+  if (
+    normalized.includes("upright") ||
+    normalized.includes("natural") ||
+    normalized.includes("neutral")
+  ) {
+    return POSTURE_CLASSES["01_Upright_Natural"];
   }
   if (normalized.includes("forward") || normalized.includes("head")) {
     return POSTURE_CLASSES["02_Forward_Head"];
@@ -66,11 +600,40 @@ function resolvePostureMeta(rawClassName) {
   };
 }
 
+// Helper to locate canonical posture class indices inside a Teachable Machine prediction array
+function findClassIndex(predictions, targetKey) {
+  const exactIdx = predictions.findIndex(function (p) {
+    return p.className === targetKey;
+  });
+  if (exactIdx !== -1) {
+    return exactIdx;
+  }
+
+  return predictions.findIndex(function (p) {
+    const name = String(p.className || "").toLowerCase();
+    if (targetKey === "01_Upright_Natural") {
+      return name.includes("upright") || name.includes("natural") || name.includes("neutral");
+    }
+    if (targetKey === "02_Forward_Head") {
+      return name.includes("forward") || name.includes("head");
+    }
+    if (targetKey === "03_Slouched_Back") {
+      return name.includes("slouch");
+    }
+    if (targetKey === "04_Side_Lean") {
+      return name.includes("side") || name.includes("lean");
+    }
+    return false;
+  });
+}
+
 // Application Runtime State
 const state = {
   model: null,
   maxPredictions: 0,
   webcam: null,
+  mirrorCamera: true,
+  frameBufferCanvas: null,
   isRunning: false,
   isStarting: false,
   rafId: null,
@@ -79,6 +642,11 @@ const state = {
 
   // 5-frame moving average buffer: array of arrays of class probabilities
   smoothingBuffer: [],
+
+  // 1-click multi-angle upright calibration state
+  calibration: null,
+  isCalibrating: false,
+  calibrationSamples: [],
 
   // 10-second continuous poor posture drift tracking
   driftElapsedMs: 0,
@@ -100,9 +668,14 @@ const dom = {
   topSessionBtn: document.getElementById("top-session-btn"),
   landingStartBtn: document.getElementById("landing-start-btn"),
   soundToggleBtn: document.getElementById("sound-toggle-btn"),
+  calibrateBtn: document.getElementById("calibrate-btn"),
+  mirrorToggleBtn: document.getElementById("mirror-toggle-btn"),
+  calibrationStatus: document.getElementById("calibration-status"),
+  calibrationResetBtn: document.getElementById("calibration-reset-btn"),
   modelVersionLabel: document.getElementById("model-version-label"),
 
   setupScreen: document.getElementById("setup-screen"),
+  landingAsciiStage: document.getElementById("landing-ascii-stage"),
   setupError: document.getElementById("setup-error"),
   setupErrorTitle: document.getElementById("setup-error-title"),
   setupErrorDetail: document.getElementById("setup-error-detail"),
@@ -110,6 +683,7 @@ const dom = {
   workspaceScreen: document.getElementById("workspace-screen"),
   webcamCanvas: document.getElementById("webcam-canvas"),
   cameraLoading: document.getElementById("camera-loading"),
+  asciiStage: document.getElementById("ascii-stage"),
 
   postureReadout: document.getElementById("posture-readout"),
   postureAction: document.getElementById("posture-action"),
@@ -132,7 +706,8 @@ const dom = {
   evalStatusText: document.getElementById("eval-status-text"),
   evalError: document.getElementById("eval-error"),
   evalTableWrapper: document.getElementById("eval-table-wrapper"),
-  evalTableBody: document.getElementById("eval-table-body")
+  evalTableBody: document.getElementById("eval-table-body"),
+  geoDebugReadout: document.getElementById("geo-debug-readout")
 };
 
 // ============================================================================
@@ -140,15 +715,20 @@ const dom = {
 // ============================================================================
 function initApp() {
   dom.modelVersionLabel.textContent = CONFIG.MODEL_VERSION;
+  asciiCompanion.init(dom.asciiStage, dom.landingAsciiStage);
   updateDriftUI(0);
   updateBreakTimerUI();
+  updateCalibrationUI();
 
   // Session start/stop listeners
   dom.topSessionBtn.addEventListener("click", handleTopSessionToggle);
   dom.landingStartBtn.addEventListener("click", startSession);
 
-  // Sound toggle listener
+  // Camera & sound control listeners
   dom.soundToggleBtn.addEventListener("click", toggleSoundAlerts);
+  dom.calibrateBtn.addEventListener("click", startCalibrationCapture);
+  dom.calibrationResetBtn.addEventListener("click", resetCalibration);
+  dom.mirrorToggleBtn.addEventListener("click", toggleMirrorCamera);
 
   // 20-20-20 break timer listeners
   dom.breakStartBtn.addEventListener("click", startBreakTimer);
@@ -194,9 +774,9 @@ async function ensureModelLoaded() {
     return state.model;
   } catch (err) {
     throw new Error(
-      "Model files were not found at " +
+      "Model files could not be loaded from " +
       CONFIG.MODEL_URL +
-      ". Export your Teachable Machine Pose model and place model.json, metadata.json, and weights.bin inside the my_model/ folder."
+      ". Verify your internet connection or place model.json, metadata.json, and weights.bin inside my_model/."
     );
   }
 }
@@ -261,6 +841,341 @@ function toggleSoundAlerts() {
   }
 }
 
+function toggleMirrorCamera() {
+  state.mirrorCamera = !state.mirrorCamera;
+  dom.mirrorToggleBtn.setAttribute("aria-pressed", String(state.mirrorCamera));
+  dom.mirrorToggleBtn.textContent = state.mirrorCamera ? "Mirror camera: On" : "Mirror camera: Off";
+
+  // Clear temporal buffer and active calibration because horizontal X geometry flipped
+  state.smoothingBuffer = [];
+  if (state.calibration || state.isCalibrating) {
+    resetCalibration();
+  }
+}
+
+// ============================================================================
+// 1-Click Multi-Angle Upright Calibration
+// ============================================================================
+function startCalibrationCapture() {
+  if (!state.isRunning) {
+    return;
+  }
+  state.isCalibrating = true;
+  state.calibrationSamples = [];
+  updateCalibrationUI();
+}
+
+function resetCalibration() {
+  state.calibration = null;
+  state.isCalibrating = false;
+  state.calibrationSamples = [];
+  updateCalibrationUI();
+}
+
+function updateCalibrationUI() {
+  if (state.isCalibrating) {
+    const count = state.calibrationSamples.length;
+    dom.calibrateBtn.disabled = true;
+    dom.calibrateBtn.textContent = "Calibrating...";
+    dom.calibrationStatus.textContent =
+      "Hold upright posture (" + count + "/" + CALIBRATION_TARGET_FRAMES + ")...";
+    dom.calibrationStatus.classList.remove("is-calibrated");
+    dom.calibrationResetBtn.hidden = true;
+    return;
+  }
+
+  dom.calibrateBtn.disabled = !state.isRunning;
+  dom.calibrateBtn.textContent = "Calibrate upright";
+
+  if (state.calibration) {
+    dom.calibrationStatus.textContent = "Calibrated for current angle";
+    dom.calibrationStatus.classList.add("is-calibrated");
+    dom.calibrationResetBtn.hidden = false;
+  } else {
+    dom.calibrationStatus.textContent = "Not calibrated";
+    dom.calibrationStatus.classList.remove("is-calibrated");
+    dom.calibrationResetBtn.hidden = true;
+  }
+}
+
+function extractPoseMetrics(pose, minScore) {
+  if (!pose || !Array.isArray(pose.keypoints)) {
+    return null;
+  }
+
+  const kpMap = {};
+  for (let i = 0; i < pose.keypoints.length; i++) {
+    const kp = pose.keypoints[i];
+    if (kp && kp.score >= minScore) {
+      kpMap[kp.part] = kp.position;
+    }
+  }
+
+  const nose = kpMap.nose;
+  const leftEye = kpMap.leftEye;
+  const rightEye = kpMap.rightEye;
+  const leftShoulder = kpMap.leftShoulder;
+  const rightShoulder = kpMap.rightShoulder;
+
+  // Require nose, both eyes, and both shoulders with score >= 0.4
+  if (!nose || !leftEye || !rightEye || !leftShoulder || !rightShoulder) {
+    return null;
+  }
+
+  const eyeDist = Math.hypot(leftEye.x - rightEye.x, leftEye.y - rightEye.y);
+  const shoulderWidth = Math.hypot(
+    leftShoulder.x - rightShoulder.x,
+    leftShoulder.y - rightShoulder.y
+  );
+  const shoulderMidX = (leftShoulder.x + rightShoulder.x) / 2;
+  const shoulderMidY = (leftShoulder.y + rightShoulder.y) / 2;
+  const neckH = Math.max(shoulderMidY - nose.y, 1);
+  const neckRatio = neckH / Math.max(eyeDist, 1);
+  const shoulderTiltRatio =
+    Math.abs(leftShoulder.y - rightShoulder.y) / Math.max(shoulderWidth, 1);
+  const headShiftX = Math.abs(nose.x - shoulderMidX);
+
+  return {
+    nose: nose,
+    leftEye: leftEye,
+    rightEye: rightEye,
+    leftShoulder: leftShoulder,
+    rightShoulder: rightShoulder,
+    eyeDist: eyeDist,
+    shoulderWidth: shoulderWidth,
+    shoulderMidX: shoulderMidX,
+    shoulderMidY: shoulderMidY,
+    neckH: neckH,
+    neckRatio: neckRatio,
+    shoulderTiltRatio: shoulderTiltRatio,
+    headShiftX: headShiftX
+  };
+}
+
+function collectCalibrationSample(pose) {
+  if (!state.isCalibrating) {
+    return;
+  }
+
+  const metrics = extractPoseMetrics(pose, 0.4);
+  if (!metrics) {
+    return;
+  }
+
+  state.calibrationSamples.push(metrics);
+  updateCalibrationUI();
+
+  if (state.calibrationSamples.length >= CALIBRATION_TARGET_FRAMES) {
+    const samples = state.calibrationSamples;
+    const n = samples.length;
+
+    let sumEyeDist = 0;
+    let sumNeckRatio = 0;
+    let sumShoulderTiltRatio = 0;
+    let sumShoulderMidY = 0;
+
+    for (let i = 0; i < n; i++) {
+      const s = samples[i];
+      sumEyeDist += s.eyeDist;
+      sumNeckRatio += s.neckRatio;
+      sumShoulderTiltRatio += s.shoulderTiltRatio;
+      sumShoulderMidY += s.shoulderMidY;
+    }
+
+    state.calibration = {
+      baseEyeDist: sumEyeDist / n,
+      baseNeckRatio: sumNeckRatio / n,
+      baseShoulderTiltRatio: sumShoulderTiltRatio / n,
+      baseShoulderMidY: sumShoulderMidY / n
+    };
+
+    state.isCalibrating = false;
+    state.calibrationSamples = [];
+    updateCalibrationUI();
+  }
+}
+
+function updateGeoDebugReadout(pose, calibration) {
+  if (!dom.geoDebugReadout) {
+    return;
+  }
+
+  if (!state.isRunning) {
+    dom.geoDebugReadout.textContent =
+      "Live geometry: camera inactive (faceScale: n/a | neckCollapse: n/a | shoulderTiltRatio: n/a)";
+    return;
+  }
+
+  const metrics = extractPoseMetrics(pose, 0.4);
+  if (!metrics) {
+    dom.geoDebugReadout.textContent =
+      "Live geometry: waiting for nose, eyes, and shoulders (score >= 0.4)";
+    return;
+  }
+
+  if (!calibration) {
+    dom.geoDebugReadout.textContent =
+      "Live geometry (uncalibrated): faceScale: n/a | neckCollapse: n/a | shoulderTiltRatio: " +
+      metrics.shoulderTiltRatio.toFixed(3) +
+      " | neckRatio: " +
+      metrics.neckRatio.toFixed(2);
+    return;
+  }
+
+  const faceScale = metrics.eyeDist / Math.max(calibration.baseEyeDist, 1);
+  const neckCollapse =
+    (calibration.baseNeckRatio - metrics.neckRatio) /
+    Math.max(calibration.baseNeckRatio, 0.01);
+  const tiltDelta = metrics.shoulderTiltRatio - calibration.baseShoulderTiltRatio;
+
+  dom.geoDebugReadout.textContent =
+    "Live geometry: faceScale: " +
+    faceScale.toFixed(2) +
+    " | neckCollapse: " +
+    neckCollapse.toFixed(2) +
+    " | shoulderTiltRatio: " +
+    metrics.shoulderTiltRatio.toFixed(3) +
+    " (tiltDelta: " +
+    (tiltDelta >= 0 ? "+" : "") +
+    tiltDelta.toFixed(3) +
+    ")";
+}
+
+// ============================================================================
+// Hybrid ML + Biomechanical Posture Resolver (Front-Facing & Angled Support)
+// ============================================================================
+function dampBaseProbabilities(adjusted, factor) {
+  for (let i = 0; i < adjusted.length; i++) {
+    adjusted[i].probability *= factor;
+  }
+}
+
+function applyGeometricAssist(smoothedProbs, pose, canvasWidth, canvasHeight, calibration) {
+  if (
+    !CONFIG.ENABLE_GEOMETRIC_ASSIST ||
+    !Array.isArray(smoothedProbs) ||
+    smoothedProbs.length === 0
+  ) {
+    return smoothedProbs;
+  }
+
+  // Extract nose, leftEye, rightEye, leftShoulder, rightShoulder only if score >= 0.4
+  const metrics = extractPoseMetrics(pose, 0.4);
+  if (!metrics || !canvasWidth || !canvasHeight) {
+    return smoothedProbs;
+  }
+
+  const adjusted = smoothedProbs.map(function (item) {
+    return {
+      className: item.className,
+      probability: item.probability
+    };
+  });
+
+  const idxUpright = findClassIndex(adjusted, "01_Upright_Natural");
+  const idxForward = findClassIndex(adjusted, "02_Forward_Head");
+  const idxSlouch = findClassIndex(adjusted, "03_Slouched_Back");
+  const idxSide = findClassIndex(adjusted, "04_Side_Lean");
+
+  const eyeDist = metrics.eyeDist;
+  const neckH = metrics.neckH;
+  const neckRatio = metrics.neckRatio;
+  const shoulderTiltRatio = metrics.shoulderTiltRatio;
+  const shoulderMidY = metrics.shoulderMidY;
+  const headShiftX = metrics.headShiftX;
+
+  if (calibration) {
+    const faceScale = eyeDist / Math.max(calibration.baseEyeDist, 1);
+    const neckCollapse =
+      (calibration.baseNeckRatio - neckRatio) /
+      Math.max(calibration.baseNeckRatio, 0.01);
+    const tiltDelta = shoulderTiltRatio - calibration.baseShoulderTiltRatio;
+
+    // 1. Side Lean (04_Side_Lean)
+    if (shoulderTiltRatio > 0.14 || tiltDelta > 0.10) {
+      if (idxSide !== -1) {
+        dampBaseProbabilities(adjusted, 0.20);
+        adjusted[idxSide].probability += 0.65;
+      }
+    }
+    // 2. Hunched / Slouched (03_Slouched_Back)
+    else if (neckCollapse > 0.22) {
+      if (idxSlouch !== -1) {
+        dampBaseProbabilities(adjusted, 0.20);
+        adjusted[idxSlouch].probability += 0.65;
+        if (idxForward !== -1) {
+          adjusted[idxForward].probability = Math.max(
+            0,
+            adjusted[idxForward].probability - 0.30
+          );
+        }
+      }
+    }
+    // 3. Forward Head (02_Forward_Head)
+    else if (faceScale > 1.12 && neckCollapse <= 0.22) {
+      if (idxForward !== -1) {
+        dampBaseProbabilities(adjusted, 0.20);
+        adjusted[idxForward].probability += 0.65;
+        if (idxSlouch !== -1) {
+          adjusted[idxSlouch].probability = Math.max(
+            0,
+            adjusted[idxSlouch].probability - 0.30
+          );
+        }
+      }
+    }
+    // 4. Upright (01_Upright_Natural)
+    else if (faceScale <= 1.10 && neckCollapse <= 0.15 && tiltDelta <= 0.08) {
+      if (idxUpright !== -1) {
+        dampBaseProbabilities(adjusted, 0.20);
+        adjusted[idxUpright].probability += 0.60;
+      }
+    }
+  } else {
+    // Uncalibrated scale-invariant fallback for quick start and static unseen test images
+    const shoulderHeightRatio = shoulderMidY / canvasHeight;
+    const neckHeightRatio = neckH / canvasHeight;
+    const headToNeckShift = headShiftX / Math.max(neckH, 1);
+
+    if (idxSide !== -1 && shoulderTiltRatio > 0.14) {
+      dampBaseProbabilities(adjusted, 0.20);
+      adjusted[idxSide].probability += 0.65;
+    } else if (
+      idxSlouch !== -1 &&
+      ((shoulderHeightRatio > 0.72 && neckHeightRatio < 0.18) || neckRatio < 1.25)
+    ) {
+      adjusted[idxSlouch].probability += 0.20;
+      if (idxForward !== -1) {
+        adjusted[idxForward].probability = Math.max(
+          0,
+          adjusted[idxForward].probability - 0.10
+        );
+      }
+    } else if (
+      idxForward !== -1 &&
+      headToNeckShift > 0.55 &&
+      shoulderHeightRatio <= 0.70
+    ) {
+      adjusted[idxForward].probability += 0.20;
+    }
+  }
+
+  // Clamp non-negative and re-normalize so probabilities sum to 1.0 (100%)
+  let totalProb = 0;
+  for (let i = 0; i < adjusted.length; i++) {
+    adjusted[i].probability = Math.max(0, adjusted[i].probability);
+    totalProb += adjusted[i].probability;
+  }
+
+  if (totalProb > 0) {
+    for (let i = 0; i < adjusted.length; i++) {
+      adjusted[i].probability = adjusted[i].probability / totalProb;
+    }
+  }
+
+  return adjusted;
+}
+
 // ============================================================================
 // Live Webcam Session Lifecycle
 // ============================================================================
@@ -274,19 +1189,19 @@ async function startSession() {
   state.isStarting = true;
   setButtonsLoading(true);
 
-  // Show workspace while camera and model initialize
   dom.setupScreen.hidden = true;
   dom.workspaceScreen.hidden = false;
   dom.cameraLoading.hidden = false;
-  dom.cameraLoading.textContent = "Loading local pose model and requesting camera access...";
+  dom.cameraLoading.textContent = "Loading pose model and requesting camera access...";
 
   try {
     await ensureModelLoaded();
 
     const width = 480;
     const height = 360;
-    const flip = true; // Mirror webcam feed like a desk mirror
-    const webcam = new tmPose.Webcam(width, height, flip);
+    // Capture raw unflipped stream in tmPose.Webcam and apply state.mirrorCamera on frame buffer
+    // so users can toggle horizontal mirroring live without restarting the camera stream
+    const webcam = new tmPose.Webcam(width, height, false);
 
     try {
       await webcam.setup();
@@ -299,8 +1214,16 @@ async function startSession() {
     dom.webcamCanvas.width = width;
     dom.webcamCanvas.height = height;
 
+    if (!state.frameBufferCanvas) {
+      state.frameBufferCanvas = document.createElement("canvas");
+    }
+    state.frameBufferCanvas.width = width;
+    state.frameBufferCanvas.height = height;
+
     // Reset session buffers & drift counter
     state.smoothingBuffer = [];
+    state.isCalibrating = false;
+    state.calibrationSamples = [];
     state.driftElapsedMs = 0;
     state.driftChimeTriggered = false;
     state.lastFrameTimestamp = performance.now();
@@ -312,8 +1235,9 @@ async function startSession() {
     dom.topSessionBtn.disabled = false;
     dom.topSessionBtn.textContent = "Stop session";
     dom.landingStartBtn.disabled = false;
+    updateCalibrationUI();
+    asciiCompanion.startSession();
 
-    // Start 20-20-20 break countdown automatically if not already running
     if (!state.breakRunning) {
       startBreakTimer();
     }
@@ -323,6 +1247,8 @@ async function startSession() {
     state.isStarting = false;
     state.isRunning = false;
     cleanupWebcam();
+    updateCalibrationUI();
+    asciiCompanion.stopSession();
 
     dom.workspaceScreen.hidden = true;
     dom.setupScreen.hidden = false;
@@ -342,7 +1268,7 @@ function buildCameraError(camErr) {
     return {
       title: "Camera access is blocked.",
       detail:
-        "Click the camera or site permissions icon in your browser address bar, set Camera to Allow for this page, and reload or press Start posture check again."
+        "Open site permissions in your browser address bar, set Camera to Allow for this page, and reload or press Start posture check again."
     };
   }
   if (errName === "NotFoundError" || errName === "DevicesNotFoundError") {
@@ -369,6 +1295,8 @@ function buildCameraError(camErr) {
 function stopSession() {
   state.isRunning = false;
   state.isStarting = false;
+  state.isCalibrating = false;
+  state.calibrationSamples = [];
 
   if (state.rafId) {
     window.cancelAnimationFrame(state.rafId);
@@ -383,6 +1311,9 @@ function stopSession() {
   state.driftChimeTriggered = false;
   state.lastFrameTimestamp = null;
   updateDriftUI(0);
+  updateCalibrationUI();
+  updateGeoDebugReadout(null, null);
+  asciiCompanion.stopSession();
 
   dom.workspaceScreen.hidden = true;
   dom.setupScreen.hidden = false;
@@ -420,7 +1351,7 @@ function hideSetupError() {
 }
 
 // ============================================================================
-// Real-Time Inference Loop, 5-Frame Smoothing & Skeleton Drawing
+// Real-Time Inference Loop, 5-Frame Smoothing, Geometric Assist & Skeleton
 // ============================================================================
 async function webcamLoop(timestamp) {
   if (!state.isRunning || !state.webcam) {
@@ -439,29 +1370,66 @@ async function webcamLoop(timestamp) {
   }
 }
 
+function prepareInputFrame() {
+  const w = dom.webcamCanvas.width;
+  const h = dom.webcamCanvas.height;
+  const bufCtx = state.frameBufferCanvas.getContext("2d");
+
+  bufCtx.save();
+  bufCtx.clearRect(0, 0, w, h);
+  if (state.mirrorCamera) {
+    bufCtx.translate(w, 0);
+    bufCtx.scale(-1, 1);
+  }
+  bufCtx.drawImage(state.webcam.canvas, 0, 0, w, h);
+  bufCtx.restore();
+
+  return state.frameBufferCanvas;
+}
+
 async function predictLiveFrame(deltaMs) {
   if (!state.model || !state.webcam) {
     return;
   }
 
+  const inputCanvas = prepareInputFrame();
+  const canvasWidth = inputCanvas.width;
+  const canvasHeight = inputCanvas.height;
+
   // Step 1: Estimate 17-point PoseNet keypoints & posenetOutput
-  const { pose, posenetOutput } = await state.model.estimatePose(state.webcam.canvas);
+  const { pose, posenetOutput } = await state.model.estimatePose(inputCanvas);
+
+  // Capture upright calibration frames if user clicked Calibrate upright
+  if (state.isCalibrating) {
+    collectCalibrationSample(pose);
+  }
+
+  // Update 1-line live geometry readout inside collapsed developer drawer
+  updateGeoDebugReadout(pose, state.calibration);
 
   // Step 2: Classify posture probabilities via Teachable Machine head
   const rawPredictions = await state.model.predict(posenetOutput);
 
-  // Step 3: Apply optional 5-frame moving average smoothing (Phase 3 ready)
+  // Step 3: Apply 5-frame moving average smoothing
   const smoothedPredictions = getSmoothedPredictions(rawPredictions);
 
-  // Step 4: Find top predicted class
-  let bestPrediction = smoothedPredictions[0] || { className: "Unknown", probability: 0 };
-  for (let i = 1; i < smoothedPredictions.length; i++) {
-    if (smoothedPredictions[i].probability > bestPrediction.probability) {
-      bestPrediction = smoothedPredictions[i];
+  // Step 4: Apply hybrid PoseNet biomechanical tie-breaker and multi-angle resolver
+  const finalPredictions = applyGeometricAssist(
+    smoothedPredictions,
+    pose,
+    canvasWidth,
+    canvasHeight,
+    state.calibration
+  );
+
+  // Step 5: Find top predicted class after re-normalization
+  let bestPrediction = finalPredictions[0] || { className: "Unknown", probability: 0 };
+  for (let i = 1; i < finalPredictions.length; i++) {
+    if (finalPredictions[i].probability > bestPrediction.probability) {
+      bestPrediction = finalPredictions[i];
     }
   }
 
-  // Check if PoseNet detected an upper body in the frame at all
   const hasVisibleKeypoints = Boolean(
     pose &&
     Array.isArray(pose.keypoints) &&
@@ -470,14 +1438,14 @@ async function predictLiveFrame(deltaMs) {
     })
   );
 
-  // Step 5: Draw webcam frame and skeleton overlay
-  drawPoseOverlay(pose);
+  // Step 6: Draw video frame and skeleton overlay
+  drawPoseOverlay(inputCanvas, pose);
 
-  // Step 6: Update UI & Drift Counter
+  // Step 7: Apply 0.75 confidence gate & update UI + Drift Counter
   const isLowConfidence =
     !hasVisibleKeypoints || bestPrediction.probability < CONFIG.CONFIDENCE_THRESHOLD;
 
-  updateCoachingUI(bestPrediction, smoothedPredictions, isLowConfidence);
+  updateCoachingUI(bestPrediction, finalPredictions, isLowConfidence);
   updateDriftState(bestPrediction, isLowConfidence, deltaMs);
 }
 
@@ -510,13 +1478,13 @@ function getSmoothedPredictions(rawPredictions) {
   });
 }
 
-function drawPoseOverlay(pose) {
+function drawPoseOverlay(sourceCanvas, pose) {
   const ctx = dom.webcamCanvas.getContext("2d");
-  if (!ctx || !state.webcam) {
+  if (!ctx || !sourceCanvas) {
     return;
   }
 
-  ctx.drawImage(state.webcam.canvas, 0, 0, dom.webcamCanvas.width, dom.webcamCanvas.height);
+  ctx.drawImage(sourceCanvas, 0, 0, dom.webcamCanvas.width, dom.webcamCanvas.height);
 
   if (pose && typeof tmPose !== "undefined") {
     const minPartConfidence = 0.5;
@@ -535,20 +1503,23 @@ function updateCoachingUI(bestPrediction, allPredictions, isLowConfidence) {
   dom.confidenceProgressbar.setAttribute("aria-valuenow", String(pct));
 
   if (isLowConfidence) {
-    // Screen 3: Low-Confidence / Occlusion Warning State
+    // Screen 3: Low-Confidence / Occlusion Warning State (< 75%)
     dom.postureReadout.textContent = "Uncertain";
     dom.postureReadout.className = "posture-readout state-alert";
     dom.postureAction.textContent =
       "Center your upper body in the frame and check your lighting.";
     dom.confidenceFill.className = "progress-fill fill-alert";
+    asciiCompanion.setState("Uncertain");
   } else {
     const meta = resolvePostureMeta(bestPrediction.className);
+    const canonicalKey = resolveCanonicalPostureKey(bestPrediction.className);
     dom.postureReadout.textContent = meta.label;
     dom.postureReadout.className =
       "posture-readout " + (meta.tone === "ok" ? "state-ok" : "state-alert");
     dom.postureAction.textContent = meta.action;
     dom.confidenceFill.className =
       "progress-fill " + (meta.tone === "ok" ? "fill-ok" : "fill-alert");
+    asciiCompanion.setState(canonicalKey);
   }
 }
 
@@ -556,7 +1527,7 @@ function updateCoachingUI(bestPrediction, allPredictions, isLowConfidence) {
 // 10-Second Continuous Posture Drift Counter
 // ============================================================================
 function updateDriftState(bestPrediction, isLowConfidence, deltaMs) {
-  // Screen 3 rule: Pause drift counter when confidence is below threshold
+  // Pause drift counter when confidence falls below CONFIG.CONFIDENCE_THRESHOLD
   if (isLowConfidence) {
     updateDriftUI(state.driftElapsedMs);
     return;
@@ -566,7 +1537,7 @@ function updateDriftState(bestPrediction, isLowConfidence, deltaMs) {
   const targetMs = CONFIG.DRIFT_ALERT_SECONDS * 1000;
 
   if (!meta.isDrift) {
-    // Immediate reset on 01_Upright_Neutral
+    // Immediate reset on 01_Upright_Natural
     state.driftElapsedMs = 0;
     state.driftChimeTriggered = false;
   } else {
@@ -591,6 +1562,7 @@ function updateDriftUI(elapsedMs) {
   const isAlert = currentSec >= targetSec;
   dom.driftTimerValue.classList.toggle("is-alert", isAlert);
   dom.driftPrompt.hidden = !isAlert;
+  asciiCompanion.setDriftAlert(isAlert);
 }
 
 // ============================================================================
@@ -652,11 +1624,10 @@ function updateBreakTimerUI() {
 }
 
 // ============================================================================
-// Unseen Test Image Batch Evaluator (CSV Export for Google Colab)
+// Unseen Test Image Batch Evaluator (Synced with v2 Geometric Assist Pipeline)
 // ============================================================================
 function handleEvalFileSelection(event) {
   const files = Array.from(event.target.files || []);
-  // Sort alphabetically by filename for deterministic v1 vs v2 CSV comparison
   files.sort(function (a, b) {
     return a.name.localeCompare(b.name);
   });
@@ -703,25 +1674,37 @@ async function runBatchEvaluation() {
         "Evaluating " + (i + 1) + " of " + state.evalFiles.length + ": " + file.name;
 
       const img = await loadImageFromFile(file);
-      offscreenCanvas.width = img.naturalWidth || img.width;
-      offscreenCanvas.height = img.naturalHeight || img.height;
-      offscreenCtx.clearRect(0, 0, offscreenCanvas.width, offscreenCanvas.height);
+      const imgWidth = img.naturalWidth || img.width;
+      const imgHeight = img.naturalHeight || img.height;
+      offscreenCanvas.width = imgWidth;
+      offscreenCanvas.height = imgHeight;
+      offscreenCtx.clearRect(0, 0, imgWidth, imgHeight);
       offscreenCtx.drawImage(img, 0, 0);
 
-      const { posenetOutput } = await model.estimatePose(offscreenCanvas);
-      const predictions = await model.predict(posenetOutput);
+      const { pose, posenetOutput } = await model.estimatePose(offscreenCanvas);
+      const rawPredictions = await model.predict(posenetOutput);
 
-      let topPred = predictions[0] || { className: "Unknown", probability: 0 };
-      for (let j = 1; j < predictions.length; j++) {
-        if (predictions[j].probability > topPred.probability) {
-          topPred = predictions[j];
+      // Run v2 uncalibrated geometric assist fallback when enabled in CONFIG
+      const assistedPredictions = applyGeometricAssist(
+        rawPredictions,
+        pose,
+        imgWidth,
+        imgHeight,
+        null
+      );
+
+      let topPred = assistedPredictions[0] || { className: "Unknown", probability: 0 };
+      for (let j = 1; j < assistedPredictions.length; j++) {
+        if (assistedPredictions[j].probability > topPred.probability) {
+          topPred = assistedPredictions[j];
         }
       }
 
       const record = {
         filename: file.name,
         predicted_class: topPred.className,
-        confidence: Number(topPred.probability.toFixed(4))
+        confidence: Number(topPred.probability.toFixed(4)),
+        model_version: CONFIG.MODEL_VERSION
       };
       state.evalResults.push(record);
       appendEvalTableRow(record);
@@ -768,9 +1751,13 @@ function appendEvalTableRow(record) {
   tdConf.className = "num-col";
   tdConf.textContent = (record.confidence * 100).toFixed(1) + "% (" + record.confidence.toFixed(4) + ")";
 
+  const tdVer = document.createElement("td");
+  tdVer.textContent = record.model_version;
+
   tr.appendChild(tdFile);
   tr.appendChild(tdClass);
   tr.appendChild(tdConf);
+  tr.appendChild(tdVer);
   dom.evalTableBody.appendChild(tr);
 }
 
@@ -787,13 +1774,14 @@ function downloadEvaluationCSV() {
     return;
   }
 
-  const lines = ["filename,predicted_class,confidence"];
+  const lines = ["filename,predicted_class,confidence,model_version"];
   state.evalResults.forEach(function (row) {
     lines.push(
       [
         escapeCsvCell(row.filename),
         escapeCsvCell(row.predicted_class),
-        row.confidence.toFixed(4)
+        row.confidence.toFixed(4),
+        escapeCsvCell(row.model_version)
       ].join(",")
     );
   });

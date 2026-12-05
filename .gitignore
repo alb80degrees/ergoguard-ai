@@ -1,4 +1,4 @@
-# OS generated files
+# Operating system files
 .DS_Store
 .DS_Store?
 ._*
@@ -6,16 +6,22 @@
 .Trashes
 ehthumbs.db
 Thumbs.db
+desktop.ini
 Desktop.ini
 
-# Editor and IDE directories
+# Editor and IDE folders
 .vscode/
 .idea/
 *.swp
 *.swo
 *~
 
-# Temporary files and logs
+# Temporary files, logs, and local evaluation CSV exports
+*.csv
 *.log
 *.tmp
 *.temp
+
+# Always allow exported Teachable Machine Pose model files
+!my_model/*.json
+!my_model/*.bin

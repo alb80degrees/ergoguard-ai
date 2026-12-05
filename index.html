@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="./style.css">
 </head>
 <body>
   <header class="site-header" role="banner">
@@ -20,10 +20,12 @@
   <main class="main-container">
     <!-- Screen 1: Landing / Setup -->
     <section id="setup-screen" class="setup-screen" aria-labelledby="setup-heading">
+      <pre id="landing-ascii-stage" class="ascii-stage ascii-stage-landing" aria-hidden="true"></pre>
+
       <h1 id="setup-heading" class="setup-headline">Check your desk posture while you study.</h1>
 
       <ul class="setup-list">
-        <li>Place your camera at desk height, roughly 45 degrees to your side.</li>
+        <li>Works best at a 45-degree desk angle or straight-on laptop webcam. Click Calibrate upright once you are seated comfortably.</li>
         <li>Keep your head, ears, shoulders, and elbows inside the frame.</li>
         <li>Face your room light so your shoulders stay clearly visible.</li>
       </ul>
@@ -43,21 +45,32 @@
     <!-- Screen 2 & Screen 3: Active Workspace -->
     <section id="workspace-screen" class="workspace-screen" aria-label="Posture check workspace" hidden>
       <div class="workspace-grid">
-        <!-- Left column: Recessed camera viewport and quiet inline control row -->
+        <!-- Left column: Recessed camera viewport and quiet inline control rows -->
         <div class="camera-column">
           <div class="camera-well" id="camera-well">
-            <canvas id="webcam-canvas" width="480" height="360" aria-label="Mirrored live webcam feed with pose skeleton overlay"></canvas>
+            <canvas id="webcam-canvas" width="480" height="360" aria-label="Live webcam feed with pose skeleton overlay"></canvas>
             <div id="camera-loading" class="camera-loading">Starting camera and pose model...</div>
           </div>
 
           <div class="camera-controls">
-            <button type="button" id="sound-toggle-btn" class="btn btn-secondary" aria-pressed="true">Sound alerts: On</button>
-            <span id="model-version-label" class="model-version-text">v1 (Baseline)</span>
+            <div class="camera-controls-buttons">
+              <button type="button" id="sound-toggle-btn" class="btn btn-secondary" aria-pressed="true">Sound alerts: On</button>
+              <button type="button" id="calibrate-btn" class="btn btn-secondary">Calibrate upright</button>
+              <button type="button" id="mirror-toggle-btn" class="btn btn-secondary" aria-pressed="true">Mirror camera: On</button>
+            </div>
+            <span id="model-version-label" class="model-version-text">v2 (Refined)</span>
+          </div>
+
+          <div class="calibration-bar" aria-live="polite">
+            <span id="calibration-status" class="calibration-status-text">Not calibrated</span>
+            <button type="button" id="calibration-reset-btn" class="text-btn" hidden>Reset calibration</button>
           </div>
         </div>
 
         <!-- Right column: Unboxed typographic stack -->
         <div class="coaching-column" aria-live="polite" aria-atomic="false">
+          <pre id="ascii-stage" class="ascii-stage" aria-hidden="true"></pre>
+
           <div class="status-stack">
             <h2 id="posture-readout" class="posture-readout state-muted">Uncertain</h2>
             <p id="posture-action" class="posture-action">
@@ -118,6 +131,10 @@
     <details id="evaluator-drawer" class="evaluator-details">
       <summary class="evaluator-summary">Evaluate unseen test images (CSV)</summary>
       <div class="evaluator-body">
+        <p id="geo-debug-readout" class="geo-debug-readout tabular-num">
+          Live geometry: camera inactive (faceScale: n/a | neckCollapse: n/a | shoulderTiltRatio: n/a)
+        </p>
+
         <p class="evaluator-help">
           Select held-out test images to run local PoseNet and Teachable Machine classification and export a CSV table.
         </p>
@@ -141,6 +158,7 @@
                 <th scope="col">Filename</th>
                 <th scope="col">Predicted class</th>
                 <th scope="col" class="num-col">Confidence</th>
+                <th scope="col">Model version</th>
               </tr>
             </thead>
             <tbody id="eval-table-body"></tbody>
@@ -153,6 +171,6 @@
   <!-- Client-side TensorFlow.js & Teachable Machine Pose CDNs -->
   <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@1.3.1/dist/tf.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@teachablemachine/pose@0.8/dist/teachablemachine-pose.min.js"></script>
-  <script src="app.js"></script>
+  <script src="./app.js"></script>
 </body>
 </html>

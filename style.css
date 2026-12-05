@@ -276,13 +276,79 @@ table {
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 12px;
+  gap: 10px;
+}
+
+.camera-controls-buttons {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
 .model-version-text {
   font-size: 13px;
   color: var(--ink-muted);
   font-variant-numeric: tabular-nums;
+}
+
+.calibration-bar {
+  margin-top: 8px;
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.calibration-status-text {
+  font-size: 13px;
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.calibration-status-text.is-calibrated {
+  color: var(--signal-ok);
+  font-weight: 500;
+}
+
+/* ASCII desk companion stage (strictly scoped monospace) */
+.ascii-stage {
+  margin: 0 0 20px;
+  padding: 14px 16px;
+  width: fit-content;
+  max-width: 100%;
+  min-width: 248px;
+  min-height: calc(9 * 1.15em + 28px);
+  background-color: var(--surface-well);
+  border: 1px solid var(--border-hairline);
+  border-radius: 6px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12.5px;
+  font-weight: 400;
+  line-height: 1.15;
+  letter-spacing: 0;
+  white-space: pre;
+  overflow: hidden;
+  user-select: none;
+  color: var(--ink-primary);
+  transition: color 220ms ease;
+}
+
+.ascii-stage.ascii-ok {
+  color: var(--signal-ok);
+}
+
+.ascii-stage.ascii-alert {
+  color: var(--signal-alert);
+}
+
+.ascii-stage.ascii-muted {
+  color: var(--ink-muted);
+}
+
+.ascii-stage-landing {
+  opacity: 0.75;
+  margin-bottom: 22px;
 }
 
 /* Right column: Unboxed typographic stack (0 radius) */
@@ -471,6 +537,17 @@ table {
 
 .evaluator-body {
   margin-top: 14px;
+}
+
+.geo-debug-readout {
+  margin: 0 0 12px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border-hairline);
+  font-size: 13px;
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow-x: auto;
 }
 
 .evaluator-help {

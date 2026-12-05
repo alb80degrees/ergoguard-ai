@@ -1,9 +1,21 @@
-# ErgoGuard AI: Real-Time Student Desk Posture and Ergonomic Micro-Break Coach
+# ErgoGuard AI - Real-Time Student Desk Posture and Ergonomic Micro-Break Coach
 
-**Course:** Applied Machine Learning Final Project  
-**Team:** BSIT 3-2 Group 6
+ErgoGuard AI is a lightweight, client-side web application that helps students maintain healthy desk posture and take regular ergonomic micro-breaks while studying. Developed for **ELECT IT-E1 (Applied Machine Learning)**, this project supports **UN Sustainable Development Goal 3 (Good Health and Well-Being, Target 3.4)** by promoting preventive daily habits for musculoskeletal and visual comfort.
 
-ErgoGuard AI is a 100% client-side static web application that coaches students on desk posture and 20-20-20 study breaks using TensorFlow.js (`@tensorflow/tfjs@1.3.1`) and Teachable Machine Pose (`@teachablemachine/pose@0.8`). All webcam frames and test images are processed locally in your browser. Zero video frames are uploaded or sent to any server.
+## Live Demo & Links
+
+- **Live Web App:** https://alb80degrees.github.io/ergoguard-ai/
+- **Course / Section:** ELECT IT-E1 | BSIT 3-2 Group 6
+
+## Features (v2 Refined)
+
+- **Real-time 4-class posture classification:** Detects `01_Upright_Natural`, `02_Forward_Head`, `03_Slouched_Back`, and `04_Side_Lean` from a standard laptop webcam or angled desk camera.
+- **Actionable ergonomic coaching & timers:** Pairs plain-language posture adjustments with a 10-second continuous posture-drift alert (with optional synthesized Web Audio chime) and a 20-20-20 micro-break countdown timer.
+- **Temporal smoothing & confidence gating:** Uses a 5-frame moving average across class probabilities (`ENABLE_SMOOTHING: true`) and a 75% confidence threshold (`Uncertain` state) to eliminate single-frame flicker and pause drift counting when the user steps away or lighting drops.
+- **1-click multi-angle calibration & geometric assist:** Includes a `Calibrate upright` baseline capture (averaging 10 valid PoseNet frames), a live `Mirror camera` toggle, and a hybrid PoseNet biomechanical tie-breaker (`applyGeometricAssist`) to separate forward-head leaning from slouched-back compression across front-facing and 45-degree camera setups.
+- **Tactile desk-instrument UI & ASCII companion:** Features a distraction-free paper-and-ink interface with a subtle side-view ASCII desk figure that responds to live posture changes and respects `prefers-reduced-motion`.
+- **Built-in batch CSV evaluator:** Provides a collapsible developer drawer (`Evaluate unseen test images (CSV)`) to classify held-out test images locally and export `filename,predicted_class,confidence,model_version` CSV files for confusion matrix and F1 analysis in Google Colab.
+- **100% browser-local privacy:** Runs entirely in the user's browser via TensorFlow.js. Zero webcam frames or uploaded test images are ever transmitted to an external server.
 
 ## Project Structure
 
@@ -15,93 +27,37 @@ ergoguard-ai/
 ├── README.md
 ├── .gitignore
 └── my_model/
-    └── PLACE_MODEL_FILES_HERE.txt
+    └── README.txt
 ```
 
-## Posture Classes
+## How to Run Locally
 
-Train your Teachable Machine **Pose Project** with these 4 exact class names:
+Opening `index.html` directly via `file://` is blocked by modern browser security policies for both `getUserMedia` webcam permissions and `fetch()` requests to local model files. Serve the folder over a local HTTP server instead:
 
-1. `01_Upright_Neutral`
-2. `02_Forward_Head`
-3. `03_Slouched_Back`
-4. `04_Side_Lean`
-
-## Adding Your Exported Teachable Machine Pose Model
-
-1. Open your trained Pose project in Google Teachable Machine.
-2. Click **Export Model** -> select the **TensorFlow.js** tab -> choose **Download (Download my model)**.
-3. Extract the downloaded `.zip` archive. You will get three files:
-   - `model.json`
-   - `metadata.json`
-   - `weights.bin`
-4. Copy all three files directly into the `my_model/` folder:
-   ```text
-   ergoguard-ai/my_model/model.json
-   ergoguard-ai/my_model/metadata.json
-   ergoguard-ai/my_model/weights.bin
+1. Start a local Python web server from the repository root:
+   ```bash
+   python -m http.server 8000
    ```
-   *(Alternative)*: If you upload your model to Teachable Machine Cloud instead, open `app.js` and set `CONFIG.MODEL_URL` to your cloud link (ending with `/`).
+2. Open `http://localhost:8000` in Chrome, Edge, or Firefox.
 
-## Switching Between Phase 2 (v1 Baseline) and Phase 3 (v2 Improved)
+## Updating the Model
 
-Open `app.js` and edit the `CONFIG` object at the top of the file:
+By default, `CONFIG.MODEL_URL` in `app.js` loads our trained Teachable Machine Pose model URL. To run offline or test a newly exported model locally:
 
-- **Phase 2 (v1 Baseline):**
-  ```javascript
-  const CONFIG = {
-    MODEL_URL: "./my_model/",
-    MODEL_VERSION: "v1 (Baseline)",
-    CONFIDENCE_THRESHOLD: 0.50,
-    ENABLE_SMOOTHING: false,
-    SMOOTHING_WINDOW: 5,
-    DRIFT_ALERT_SECONDS: 10
-  };
-  ```
-- **Phase 3 (v2 Iteration):**
-  Replace the files in `my_model/` with your v2 model export, then update `CONFIG`:
-  ```javascript
-  const CONFIG = {
-    MODEL_URL: "./my_model/",
-    MODEL_VERSION: "v2 (Smoothed + 0.75 Threshold)",
-    CONFIDENCE_THRESHOLD: 0.75,
-    ENABLE_SMOOTHING: true,
-    SMOOTHING_WINDOW: 5,
-    DRIFT_ALERT_SECONDS: 10
-  };
-  ```
+1. Open your Pose Project in Google Teachable Machine, click **Export Model**, choose the **TensorFlow.js** tab, and click **Download my model**.
+2. Extract `model.json`, `metadata.json`, and `weights.bin` into the `my_model/` folder.
+3. In `app.js`, set `CONFIG.MODEL_URL` to `"./my_model/"`.
 
-## Generating `unseen_eval_v1.csv` and `unseen_eval_v2.csv` for Google Colab
+## Team (BSIT 3-2 Group 6)
 
-1. Scroll to the bottom of the page and click **Evaluate unseen test images (CSV)**.
-2. Click **Select test images** and highlight all 80 held-out test images from your unseen test set.
-3. Click **Run batch evaluation** to run PoseNet + Teachable Machine inference locally on every image.
-4. Click **Download CSV** to save `unseen_eval_v1.csv` (or `unseen_eval_v2.csv` when `MODEL_VERSION` contains `v2`), ready for confusion matrix and F1 analysis in Google Colab.
+- **Alvin Jan L. Calambro** (PM, Repository, Research & Documentation)
+- **Neil Ashley L. Apolinar** (Data Engineer & Privacy)
+- **Franz Marco R. Basbas** (ML Engineer & Evaluation)
+- **Earl Laurence J. Lucero** (Web App Developer & UI/UX)
+- **Revo Ivan E. Trinidad** (QA Testing & Demo Producer)
 
-## Running Locally
+## Health Disclaimer & External Tools
 
-Because browsers block `fetch()` requests to local `.json` and `.bin` model files over `file://`, serve the folder over a local HTTP server:
+**Disclaimer:** ErgoGuard AI is an educational ergonomic guide only and does not provide a medical diagnosis or physical therapy treatment. Consult a qualified healthcare professional for persistent neck, shoulder, or back pain.
 
-- **Using Python 3:**
-  ```bash
-  cd ergoguard-ai
-  python -m http.server 8000
-  ```
-  Then open `http://localhost:8000` in Chrome, Edge, or Firefox.
-
-- **Using VS Code:**
-  Install the **Live Server** extension, right-click `index.html`, and click **Open with Live Server**.
-
-## Deploying to GitHub Pages
-
-No build step or bundler is needed:
-
-1. Push the contents of `ergoguard-ai` (including `my_model/model.json`, `my_model/metadata.json`, and `my_model/weights.bin`) to a GitHub repository.
-2. Go to **Settings** -> **Pages** in your GitHub repository.
-3. Under **Build and deployment**, set **Source** to **Deploy from a branch**.
-4. Select the `main` branch and `/ (root)` folder, then click **Save**.
-5. Wait 1 to 2 minutes for GitHub Pages to publish your HTTPS link (HTTPS automatically enables browser webcam permissions).
-
-## Health & Privacy Notice
-
-Educational ergonomic guide only, not a medical diagnosis. Consult a licensed healthcare professional for persistent neck or back pain. All video stays on your device.
+**Credits & External Tools:** Built with vanilla HTML, CSS, and JavaScript using [TensorFlow.js](https://www.tensorflow.org/js) (`@tensorflow/tfjs@1.3.1`), [Google Teachable Machine Pose / PoseNet](https://teachablemachine.withgoogle.com/) (`@teachablemachine/pose@0.8`), [Instrument Sans](https://fonts.google.com/specimen/Instrument+Sans), and hosted on [GitHub Pages](https://pages.github.com/).

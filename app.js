@@ -5,53 +5,65 @@ const CONFIG = {
   // Active Teachable Machine Pose cloud URL (change to "./my_model/" if local model files are placed in my_model/)
   MODEL_URL: "https://teachablemachine.withgoogle.com/models/Af3zj9XG9/",
   MODEL_VERSION: "v2 (Refined)",
-  CONFIDENCE_THRESHOLD: 0.75, // Suppress posture labels and show Uncertain state below 75%
-  ENABLE_SMOOTHING: true,     // 5-frame moving average across class probabilities
+  CONFIDENCE_THRESHOLD: 0.75,    // Suppress posture labels and show Uncertain state below 75%
+  ENABLE_SMOOTHING: true,        // 5-frame moving average across class probabilities
   SMOOTHING_WINDOW: 5,
   ENABLE_GEOMETRIC_ASSIST: true, // Hybrid PoseNet keypoint tie-breaker and multi-angle support
   DRIFT_ALERT_SECONDS: 10
 };
 
-const CALIBRATION_TARGET_FRAMES = 10;
+const CALIBRATION_TARGET_FRAMES = 20;
+const CALIBRATION_COUNTDOWN_SECONDS = 2;
+const CALIBRATION_FACE_MIN_SCORE = 0.45;
+const CALIBRATION_SHOULDER_MIN_SCORE = 0.35;
+const STABILITY_WINDOW = 5;
+const STABILITY_MAX_DELTA = 14;
 
-// Class mapping for display names, semantic tone, and ergonomic next actions
+const APP_STATE = {
+  IDLE: "IDLE",
+  CALIBRATING: "CALIBRATING",
+  MONITORING: "MONITORING",
+  ERROR: "ERROR"
+};
+
+// Canonical Teachable Machine Pose classes and ergonomic guidance
 const POSTURE_CLASSES = {
   "01_Upright_Natural": {
-    label: "Upright",
+    label: "Upright Natural",
+    badge: "\u2713 Aligned",
     tone: "ok",
     isDrift: false,
+    shortCue: "Aligned posture",
     action: "Aligned posture. Keep your screen at eye level, shoulders relaxed, and feet flat."
   },
   "02_Forward_Head": {
     label: "Forward head",
+    badge: "\u25B2 Posture Drift",
     tone: "alert",
     isDrift: true,
+    shortCue: "Tuck chin back",
     action: "Forward head detected. Gently tuck your chin back 2 cm, pull shoulders down, and raise your screen closer to eye level."
   },
   "03_Slouched_Back": {
     label: "Slouched back",
+    badge: "\u25B2 Posture Drift",
     tone: "alert",
     isDrift: true,
+    shortCue: "Sit tall and reset shoulders",
     action: "Slouched back detected. Sit back against your chair, plant both feet flat, and hold a 10-second chest-opener stretch."
   },
   "04_Side_Lean": {
     label: "Side lean",
+    badge: "\u25B2 Posture Drift",
     tone: "alert",
     isDrift: true,
+    shortCue: "Balance weight on both hips",
     action: "Side lean detected. Uncross your legs, balance your weight evenly on both hips, and take weight off your resting elbow."
   }
 };
 
-// Alias 01_Upright_Neutral if older v1 metadata is loaded
-POSTURE_CLASSES["01_Upright_Neutral"] = POSTURE_CLASSES["01_Upright_Natural"];
-
 function resolveCanonicalPostureKey(rawClassName) {
-  if (
-    rawClassName === "01_Upright_Natural" ||
-    rawClassName === "02_Forward_Head" ||
-    rawClassName === "03_Slouched_Back" ||
-    rawClassName === "04_Side_Lean"
-  ) {
+  if (POSTURE_CLASSES[rawClassName]) {
     return rawClassName;
   }
   const normalized = String(rawClassName || "").toLowerCase();
@@ -74,274 +86,306 @@ function resolveCanonicalPostureKey(rawClassName) {
   return "02_Forward_Head";
 }
 
+function resolvePostureMeta(rawClassName) {
+  const key = resolveCanonicalPostureKey(rawClassName);
+  return POSTURE_CLASSES[key];
+}
+
+function findClassIndex(predictions, targetKey) {
+  for (let i = 0; i < predictions.length; i++) {
+    if (predictions[i].className === targetKey) {
+      return i;
+    }
+  }
+  for (let i = 0; i < predictions.length; i++) {
+    if (resolveCanonicalPostureKey(predictions[i].className) === targetKey) {
+      return i;
+    }
+  }
+  return -1;
+}
+
 // ============================================================================
-// Side-View Desk ASCII Frames (Strict 9 lines tall x 30 chars wide per frame)
+// Solid-Block Wayfinding Silhouettes (Strict 32 cols x 18 rows, '█' & ' ' only)
 // ============================================================================
-const ASCII_FRAMES = {
+const BLOCK_FIGURES = {
   Idle: [
     [
-      "                              ",
-      "                      ( )     ",
-      "   |                   )      ",
-      "   |             /            ",
-      "   |         ___/     |_|)    ",
-      "   |        ================  ",
-      "   |====     |            |   ",
-      "     |       |            |   ",
-      "    _|_      |            |   "
+      "                                ",
+      "             ██████             ",
+      "            ████████            ",
+      "            ████████            ",
+      "             ██████             ",
+      "                                ",
+      "         ██████████████         ",
+      "       ██████████████████       ",
+      "      ████  ████████  ████      ",
+      "      ████  ████████  ████      ",
+      "      ████  ████████  ████      ",
+      "      ████  ████████  ████      ",
+      "      ████  ████████  ████      ",
+      "       ██   ████████   ██       ",
+      "            ████████            ",
+      "            ████████            ",
+      "            ████████            ",
+      "                                "
     ],
     [
-      "                              ",
-      "                      ) (     ",
-      "   |                  (       ",
-      "   |             /            ",
-      "   |         ___/     |_|)    ",
-      "   |        ================  ",
-      "   |====     |            |   ",
-      "     |       |            |   ",
-      "    _|_      |            |   "
-    ],
-    [
-      "                              ",
-      "                      ( )     ",
-      "   |                    )     ",
-      "   |             /            ",
-      "   |         ___/     |_|)    ",
-      "   |        ================  ",
-      "   |====     |            |   ",
-      "     |       |            |   ",
-      "    _|_      |            |   "
+      "                                ",
+      "                                ",
+      "             ██████             ",
+      "            ████████            ",
+      "            ████████            ",
+      "             ██████             ",
+      "                                ",
+      "         ██████████████         ",
+      "       ██████████████████       ",
+      "      ████  ████████  ████      ",
+      "      ████  ████████  ████      ",
+      "      ████  ████████  ████      ",
+      "      ████  ████████  ████      ",
+      "      ████  ████████  ████      ",
+      "       ██   ████████   ██       ",
+      "            ████████            ",
+      "            ████████            ",
+      "                                "
     ]
   ],
 
   "01_Upright_Natural": [
     [
-      "                              ",
-      "     ___              ( )     ",
-      "   | (o >              )      ",
-      "   |  |          /            ",
-      "   |  |\\____.___/     |_|)    ",
-      "   |  |___  ================  ",
-      "   |====  \\  |            |   ",
-      "     |    |  |            |   ",
-      "    _|_   |__|            |   "
+      "                                ",
+      "             ██████             ",
+      "            ████████            ",
+      "            ████████            ",
+      "             ██████             ",
+      "                                ",
+      "         ██████████████         ",
+      "       ██████████████████       ",
+      "      ████  ████████  ████      ",
+      "      ████  ████████  ████      ",
+      "      ████  ████████  ████      ",
+      "      ████  ████████  ████      ",
+      "      ████  ████████  ████      ",
+      "       ██   ████████   ██       ",
+      "            ████████            ",
+      "            ████████            ",
+      "            ████████            ",
+      "                                "
     ],
     [
-      "                              ",
-      "     ___              ) (     ",
-      "   | (o >             (       ",
-      "   |  |          /            ",
-      "   |  |\\____'___/     |_|)    ",
-      "   |  |___  ================  ",
-      "   |====  \\  |            |   ",
-      "     |    |  |            |   ",
-      "    _|_   |__|            |   "
-    ],
-    [
-      "                              ",
-      "     ___              ( )     ",
-      "   | (- >               )     ",
-      "   |  |          /            ",
-      "   |  |\\____.___/     |_|)    ",
-      "   |  |___  ================  ",
-      "   |====  \\  |            |   ",
-      "     |    |  |            |   ",
-      "    _|_   |__|            |   "
+      "                                ",
+      "                                ",
+      "             ██████             ",
+      "            ████████            ",
+      "            ████████            ",
+      "             ██████             ",
+      "                                ",
+      "         ██████████████         ",
+      "       ██████████████████       ",
+      "      ████  ████████  ████      ",
+      "      ████  ████████  ████      ",
+      "      ████  ████████  ████      ",
+      "      ████  ████████  ████      ",
+      "      ████  ████████  ████      ",
+      "       ██   ████████   ██       ",
+      "            ████████            ",
+      "            ████████            ",
+      "                                "
     ]
   ],
 
   "02_Forward_Head": [
     [
-      "                              ",
-      "        ___           ( )     ",
-      "   |   (> >            )      ",
-      "   |  _/         /            ",
-      "   |  |\\____.___/     |_|)    ",
-      "   |  |___  ================  ",
-      "   |====  \\  |            |   ",
-      "     |    |  |            |   ",
-      "    _|_   |__|            |   "
+      "                                ",
+      "                                ",
+      "                ██████          ",
+      "               ████████         ",
+      "               ████████         ",
+      "                ██████          ",
+      "             ████               ",
+      "         ████████               ",
+      "        ██████████              ",
+      "        ██████████              ",
+      "        ██████████              ",
+      "        █████████████           ",
+      "        ████████████████        ",
+      "        ██████████              ",
+      "        ██████████              ",
+      "        ██████████              ",
+      "        ██████████              ",
+      "                                "
     ],
     [
-      "                              ",
-      "         ___          ) (     ",
-      "   |  ~ (> >          (       ",
-      "   |  __/        /            ",
-      "   |  |\\____.___/     |_|)    ",
-      "   |  |___  ================  ",
-      "   |====  \\  |            |   ",
-      "     |    |  |            |   ",
-      "    _|_   |__|            |   "
-    ],
-    [
-      "                              ",
-      "         ___          ( )     ",
-      "   |   ~(- >            )     ",
-      "   |  __/        /            ",
-      "   |  |\\____.___/     |_|)    ",
-      "   |  |___  ================  ",
-      "   |====  \\  |            |   ",
-      "     |    |  |            |   ",
-      "    _|_   |__|            |   "
+      "                                ",
+      "                                ",
+      "                 ██████         ",
+      "                ████████        ",
+      "                ████████        ",
+      "                 ██████         ",
+      "              ████              ",
+      "         █████████              ",
+      "        ██████████              ",
+      "        ██████████              ",
+      "        ██████████              ",
+      "        █████████████           ",
+      "        ████████████████        ",
+      "        ██████████              ",
+      "        ██████████              ",
+      "        ██████████              ",
+      "        ██████████              ",
+      "                                "
     ]
   ],
 
   "03_Slouched_Back": [
     [
-      "                              ",
-      "                      ( )     ",
-      "   |    ___            )      ",
-      "   |   / (o >    /            ",
-      "   |  (   \\__.__/     |_|)    ",
-      "   |   \\___ ================  ",
-      "   |====   \\ |            |   ",
-      "     |     | |            |   ",
-      "    _|_    |_|            |   "
+      "                                ",
+      "                                ",
+      "                                ",
+      "                                ",
+      "                                ",
+      "          ██████                ",
+      "        ██████████   ██████     ",
+      "       ████████████ ████████    ",
+      "      █████████████ ████████    ",
+      "      ██████████     ██████     ",
+      "      ██████████                ",
+      "       ██████████               ",
+      "        █████████████           ",
+      "         ██████████████         ",
+      "          ██████████            ",
+      "           ██████████           ",
+      "           ██████████           ",
+      "                                "
     ],
     [
-      "                              ",
-      "                      ) (     ",
-      "   |    ___           (       ",
-      "   |   / (- > .  /            ",
-      "   |  (   \\__.__/     |_|)    ",
-      "   |   \\___ ================  ",
-      "   |====   \\ |            |   ",
-      "     |     | |            |   ",
-      "    _|_    |_|            |   "
-    ],
-    [
-      "                              ",
-      "                      ( )     ",
-      "   |    ___             )     ",
-      "   |   / (= >    /            ",
-      "   |  (   \\__.__/     |_|)    ",
-      "   |   \\___ ================  ",
-      "   |====   \\ |            |   ",
-      "     |     | |            |   ",
-      "    _|_    |_|            |   "
+      "                                ",
+      "                                ",
+      "                                ",
+      "                                ",
+      "                                ",
+      "                                ",
+      "          ██████                ",
+      "        ██████████   ██████     ",
+      "       ████████████ ████████    ",
+      "      █████████████ ████████    ",
+      "      ██████████     ██████     ",
+      "      ██████████                ",
+      "       ██████████               ",
+      "        █████████████           ",
+      "         ██████████████         ",
+      "          ██████████            ",
+      "           ██████████           ",
+      "                                "
     ]
   ],
 
   "04_Side_Lean": [
     [
-      "                              ",
-      "                      ( )     ",
-      "   |      ___          )      ",
-      "   |     (o >    /            ",
-      "   |     / |)___/     |_|)    ",
-      "   |    /__ ================  ",
-      "   |====  \\  |            |   ",
-      "     |    |  |            |   ",
-      "    _|_   |__|            |   "
+      "                                ",
+      "                                ",
+      "                  ██████        ",
+      "                 ████████       ",
+      "                 ████████       ",
+      "                  ██████        ",
+      "                                ",
+      "          ██████                ",
+      "        ████████████            ",
+      "       ████  ██████████         ",
+      "       ████   ███████████       ",
+      "       ████    ████████ ████    ",
+      "        ██     ████████ ████    ",
+      "               ████████ ████    ",
+      "              ████████  ████    ",
+      "             ████████    ██     ",
+      "            ████████            ",
+      "                                "
     ],
     [
-      "                              ",
-      "                      ) (     ",
-      "   |      ___         (       ",
-      "   |     (o_>    /            ",
-      "   |     / /)___/     |_|)    ",
-      "   |    /__ ================  ",
-      "   |====  \\  |            |   ",
-      "     |    |  |            |   ",
-      "    _|_   |__|            |   "
-    ],
-    [
-      "                              ",
-      "                      ( )     ",
-      "   |      ___           )     ",
-      "   |     (- >    /            ",
-      "   |     / |)___/     |_|)    ",
-      "   |    /__ ================  ",
-      "   |====  \\  |            |   ",
-      "     |    |  |            |   ",
-      "    _|_   |__|            |   "
+      "                                ",
+      "                                ",
+      "                   ██████       ",
+      "                  ████████      ",
+      "                  ████████      ",
+      "                   ██████       ",
+      "                                ",
+      "          ██████                ",
+      "        ████████████            ",
+      "       ████  ██████████         ",
+      "       ████   ███████████       ",
+      "       ████    ████████ ████    ",
+      "        ██     ████████ ████    ",
+      "               ████████ ████    ",
+      "              ████████  ████    ",
+      "             ████████    ██     ",
+      "            ████████            ",
+      "                                "
     ]
   ],
 
   Uncertain: [
     [
-      "                              ",
-      "     ___  ?           ( )     ",
-      "   | (o >              )      ",
-      "   |  |          /            ",
-      "   |  |\\___  ___/     |_|)    ",
-      "   |  |___  ================  ",
-      "   |====  \\  |            |   ",
-      "     |    |  |            |   ",
-      "    _|_   |__|            |   "
+      "                                ",
+      "             ██████      ████   ",
+      "            ████████    ██  ██  ",
+      "            ████████       ██   ",
+      "             ██████       ██    ",
+      "                                ",
+      "         ██████████████   ██    ",
+      "       ██████████████████       ",
+      "      ████  ████████  ████      ",
+      "      ████  ████████  ████      ",
+      "      ████  ████████  ████      ",
+      "      ████  ████████  ████      ",
+      "      ████  ████████  ████      ",
+      "       ██   ████████   ██       ",
+      "            ████████            ",
+      "            ████████            ",
+      "            ████████            ",
+      "                                "
     ],
     [
-      "          ?                   ",
-      "     ___              ) (     ",
-      "   | (o_>             (       ",
-      "   |  |          /            ",
-      "   |  |\\___  ___/     |_|)    ",
-      "   |  |___  ================  ",
-      "   |====  \\  |            |   ",
-      "     |    |  |            |   ",
-      "    _|_   |__|            |   "
-    ],
-    [
-      "          ?                   ",
-      "     ___              ( )     ",
-      "   | (- >               )     ",
-      "   |  |          /            ",
-      "   |  |\\___  ___/     |_|)    ",
-      "   |  |___  ================  ",
-      "   |====  \\  |            |   ",
-      "     |    |  |            |   ",
-      "    _|_   |__|            |   "
-    ]
-  ],
-
-  Transition_Reset: [
-    [
-      "         +                    ",
-      "     ___              ( )     ",
-      "   | (^ >              )      ",
-      "   |  |          /            ",
-      "   |  |\\___  ___/     |_|)    ",
-      "   |  |___  ================  ",
-      "   |====  \\  |            |   ",
-      "     |    |  |            |   ",
-      "    _|_   |__|            |   "
-    ],
-    [
-      "          +                   ",
-      "     ___              ) (     ",
-      "   | (o >             (       ",
-      "   |  |          /            ",
-      "   |  |\\____.___/     |_|)    ",
-      "   |  |___  ================  ",
-      "   |====  \\  |            |   ",
-      "     |    |  |            |   ",
-      "    _|_   |__|            |   "
+      "                         ████   ",
+      "             ██████     ██  ██  ",
+      "            ████████       ██   ",
+      "            ████████      ██    ",
+      "             ██████             ",
+      "                          ██    ",
+      "         ██████████████         ",
+      "       ██████████████████       ",
+      "      ████  ████████  ████      ",
+      "      ████  ████████  ████      ",
+      "      ████  ████████  ████      ",
+      "      ████  ████████  ████      ",
+      "      ████  ████████  ████      ",
+      "       ██   ████████   ██       ",
+      "            ████████            ",
+      "            ████████            ",
+      "            ████████            ",
+      "                                "
     ]
   ]
 };
 
 // ============================================================================
-// AsciiCompanion Controller (Calm 550ms tactile loop + Transition_Reset)
+// Solid-Block Figure Companion Controller (Calm 900ms 2-frame rhythm)
 // ============================================================================
-function createAsciiCompanion() {
-  const POOR_STATES = {
+function createBlockCompanion() {
+  const ALERT_STATES = {
     "02_Forward_Head": true,
     "03_Slouched_Back": true,
     "04_Side_Lean": true
   };
 
-  let stageEl = null;
+  let workspaceEl = null;
   let landingEl = null;
-  let currentState = "Idle";
-  let isTransitioning = false;
+  let secondaryEl = null;
+  let currentKey = "Idle";
   let frameIndex = 0;
-  let landingFrameIndex = 0;
   let loopTimerId = null;
-  let transitionTimerId = null;
-  let landingTimerId = null;
-  let driftAlertActive = false;
-  let sessionActive = false;
   let reducedMotion = false;
+  let activeSurface = "landing"; // "landing" | "workspace" | "none"
 
   function checkReducedMotion() {
     if (typeof window !== "undefined" && typeof window.matchMedia === "function") {
@@ -350,407 +394,761 @@ function createAsciiCompanion() {
     return false;
   }
 
-  function clearWorkspaceTimers() {
+  function clearTimer() {
     if (loopTimerId) {
       window.clearInterval(loopTimerId);
       loopTimerId = null;
     }
-    if (transitionTimerId) {
-      window.clearTimeout(transitionTimerId);
-      transitionTimerId = null;
-    }
   }
 
-  function clearLandingTimer() {
-    if (landingTimerId) {
-      window.clearInterval(landingTimerId);
-      landingTimerId = null;
-    }
-  }
-
-  function getToneClass(stateKey) {
-    if (stateKey === "01_Upright_Natural" || stateKey === "Transition_Reset") {
-      return "ascii-ok";
-    }
-    if (POOR_STATES[stateKey]) {
-      return "ascii-alert";
-    }
-    if (stateKey === "Uncertain") {
-      return "ascii-muted";
-    }
-    return "";
-  }
-
-  function applyStageColor(stateKey) {
-    if (!stageEl) {
+  function applyToneClass(el, key) {
+    if (!el) {
       return;
     }
-    stageEl.classList.remove("ascii-ok", "ascii-alert", "ascii-muted");
-    const cls = getToneClass(stateKey);
-    if (cls) {
-      stageEl.classList.add(cls);
+    el.classList.remove("figure-ok", "figure-alert", "figure-muted");
+    if (key === "01_Upright_Natural") {
+      el.classList.add("figure-ok");
+    } else if (ALERT_STATES[key]) {
+      el.classList.add("figure-alert");
+    } else if (key === "Uncertain") {
+      el.classList.add("figure-muted");
     }
   }
 
-  function buildFrameText(lines, injectDriftMarker, tickIndex) {
-    if (!injectDriftMarker) {
-      return lines.join("\n");
-    }
-    const copy = lines.slice();
-    // Subtle '!' pulse beside the chair/figure while 10s posture drift alert is active
-    const alertRow = !reducedMotion && tickIndex % 2 === 1 ? 1 : 2;
-    const targetLine = copy[alertRow] || "";
-    if (targetLine.length >= 3) {
-      copy[alertRow] = " ! " + targetLine.slice(3);
-    }
-    return copy.join("\n");
-  }
-
-  function renderWorkspaceFrame(framesKey, idx) {
-    if (!stageEl) {
+  function renderTo(el, key, idx) {
+    if (!el) {
       return;
     }
-    const frames = ASCII_FRAMES[framesKey] || ASCII_FRAMES.Idle;
+    const frames = BLOCK_FIGURES[key] || BLOCK_FIGURES.Idle;
     const safeIdx = idx % frames.length;
-    const showMarker = driftAlertActive && Boolean(POOR_STATES[currentState]);
-    stageEl.textContent = buildFrameText(frames[safeIdx], showMarker, safeIdx);
+    el.textContent = frames[safeIdx].join("\n");
   }
 
-  function renderLandingFrame(idx) {
-    if (!landingEl) {
-      return;
+  function renderWorkspace(key, idx) {
+    applyToneClass(workspaceEl, key);
+    renderTo(workspaceEl, key, idx);
+    if (secondaryEl) {
+      applyToneClass(secondaryEl, key);
+      renderTo(secondaryEl, key, idx);
     }
-    const frames = ASCII_FRAMES.Idle;
-    const safeIdx = idx % frames.length;
-    landingEl.textContent = frames[safeIdx].join("\n");
   }
 
-  function startLandingLoop() {
-    clearLandingTimer();
-    landingFrameIndex = 0;
-    renderLandingFrame(0);
-    if (reducedMotion || sessionActive) {
-      return;
-    }
-    landingTimerId = window.setInterval(function () {
-      landingFrameIndex = (landingFrameIndex + 1) % ASCII_FRAMES.Idle.length;
-      renderLandingFrame(landingFrameIndex);
-    }, 550);
-  }
-
-  function startLoop(stateKey) {
-    clearWorkspaceTimers();
-    isTransitioning = false;
+  function startLoop() {
+    clearTimer();
     frameIndex = 0;
-    applyStageColor(stateKey);
-    renderWorkspaceFrame(stateKey, 0);
 
-    if (reducedMotion || !sessionActive) {
-      return;
-    }
-
-    const frames = ASCII_FRAMES[stateKey] || ASCII_FRAMES.Idle;
-    loopTimerId = window.setInterval(function () {
-      frameIndex = (frameIndex + 1) % frames.length;
-      renderWorkspaceFrame(stateKey, frameIndex);
-    }, 550);
-  }
-
-  function playResetTransition() {
-    clearWorkspaceTimers();
-    isTransitioning = true;
-    applyStageColor("Transition_Reset");
-    renderWorkspaceFrame("Transition_Reset", 0);
-
-    transitionTimerId = window.setTimeout(function () {
-      if (!sessionActive || currentState !== "01_Upright_Natural") {
+    if (activeSurface === "landing") {
+      applyToneClass(landingEl, "Idle");
+      renderTo(landingEl, "Idle", 0);
+      if (reducedMotion) {
         return;
       }
-      renderWorkspaceFrame("Transition_Reset", 1);
+      loopTimerId = window.setInterval(function () {
+        frameIndex = (frameIndex + 1) % BLOCK_FIGURES.Idle.length;
+        renderTo(landingEl, "Idle", frameIndex);
+      }, 900);
+      return;
+    }
 
-      transitionTimerId = window.setTimeout(function () {
-        isTransitioning = false;
-        transitionTimerId = null;
-        if (sessionActive && currentState === "01_Upright_Natural") {
-          startLoop("01_Upright_Natural");
-        }
-      }, 350);
-    }, 350);
+    if (activeSurface === "workspace") {
+      renderWorkspace(currentKey, 0);
+      if (reducedMotion) {
+        return;
+      }
+      const frames = BLOCK_FIGURES[currentKey] || BLOCK_FIGURES.Idle;
+      loopTimerId = window.setInterval(function () {
+        frameIndex = (frameIndex + 1) % frames.length;
+        renderWorkspace(currentKey, frameIndex);
+      }, 900);
+    }
   }
 
   return {
-    init: function (workspacePre, landingPre) {
-      stageEl = workspacePre;
-      landingEl = landingPre;
+    init: function (wsPre, ldPre) {
+      workspaceEl = wsPre;
+      landingEl = ldPre;
       reducedMotion = checkReducedMotion();
 
       if (typeof window !== "undefined" && typeof window.matchMedia === "function") {
         const mq = window.matchMedia("(prefers-reduced-motion: reduce)");
         const onChange = function (e) {
           reducedMotion = Boolean(e.matches);
-          if (sessionActive) {
-            startLoop(currentState);
-          } else {
-            clearWorkspaceTimers();
-            renderWorkspaceFrame("Idle", 0);
-            startLandingLoop();
-          }
+          startLoop();
         };
         if (typeof mq.addEventListener === "function") {
           mq.addEventListener("change", onChange);
         }
       }
 
-      applyStageColor("Idle");
-      renderWorkspaceFrame("Idle", 0);
-      startLandingLoop();
+      renderTo(workspaceEl, "Idle", 0);
+      activeSurface = "landing";
+      startLoop();
     },
 
-    startSession: function () {
-      sessionActive = true;
-      driftAlertActive = false;
-      clearLandingTimer();
-      renderLandingFrame(0);
-      currentState = "Uncertain";
-      startLoop("Uncertain");
-    },
-
-    setState: function (newState) {
-      if (!ASCII_FRAMES[newState]) {
-        return;
-      }
-      if (newState === currentState) {
-        return;
-      }
-
-      const previousState = currentState;
-      currentState = newState;
-
-      if (!sessionActive) {
-        applyStageColor(newState);
-        renderWorkspaceFrame(newState, 0);
-        return;
-      }
-
-      // Play charming 2-frame shoulder-roll reset (~700ms) when recovering from poor posture
-      if (
-        !reducedMotion &&
-        Boolean(POOR_STATES[previousState]) &&
-        newState === "01_Upright_Natural"
-      ) {
-        playResetTransition();
-        return;
-      }
-
-      startLoop(newState);
-    },
-
-    setDriftAlert: function (isActive) {
-      const next = Boolean(isActive);
-      if (next === driftAlertActive) {
-        return;
-      }
-      driftAlertActive = next;
-      if (sessionActive && !isTransitioning) {
-        renderWorkspaceFrame(currentState, reducedMotion ? 0 : frameIndex);
+    setSecondaryEl: function (el) {
+      secondaryEl = el || null;
+      if (secondaryEl) {
+        applyToneClass(secondaryEl, currentKey);
+        renderTo(secondaryEl, currentKey, reducedMotion ? 0 : frameIndex);
       }
     },
 
-    stopSession: function () {
-      sessionActive = false;
-      driftAlertActive = false;
-      isTransitioning = false;
-      currentState = "Idle";
-      clearWorkspaceTimers();
-      applyStageColor("Idle");
-      renderWorkspaceFrame("Idle", 0);
-      startLandingLoop();
+    setReducedMotion: function (flag) {
+      reducedMotion = Boolean(flag);
+      startLoop();
+    },
+
+    showLanding: function () {
+      currentKey = "Idle";
+      activeSurface = "landing";
+      renderWorkspace("Idle", 0);
+      startLoop();
+    },
+
+    showCalibrating: function () {
+      currentKey = "Idle";
+      activeSurface = "workspace";
+      startLoop();
+    },
+
+    pauseAll: function () {
+      activeSurface = "none";
+      clearTimer();
+    },
+
+    setState: function (newKey) {
+      if (!BLOCK_FIGURES[newKey]) {
+        return;
+      }
+      if (activeSurface === "workspace" && newKey === currentKey) {
+        return;
+      }
+      currentKey = newKey;
+      activeSurface = "workspace";
+      startLoop();
     }
   };
 }
 
-const asciiCompanion = createAsciiCompanion();
+const blockCompanion = createBlockCompanion();
 
-function resolvePostureMeta(rawClassName) {
-  if (POSTURE_CLASSES[rawClassName]) {
-    return POSTURE_CLASSES[rawClassName];
-  }
-  const normalized = String(rawClassName || "").toLowerCase();
-  if (
-    normalized.includes("upright") ||
-    normalized.includes("natural") ||
-    normalized.includes("neutral")
-  ) {
-    return POSTURE_CLASSES["01_Upright_Natural"];
-  }
-  if (normalized.includes("forward") || normalized.includes("head")) {
-    return POSTURE_CLASSES["02_Forward_Head"];
-  }
-  if (normalized.includes("slouch")) {
-    return POSTURE_CLASSES["03_Slouched_Back"];
-  }
-  if (normalized.includes("side") || normalized.includes("lean")) {
-    return POSTURE_CLASSES["04_Side_Lean"];
-  }
-  return {
-    label: rawClassName || "Posture check",
-    tone: "alert",
-    isDrift: true,
-    action: "Adjust your sitting position so your spine is neutral and shoulders stay level."
-  };
-}
-
-// Helper to locate canonical posture class indices inside a Teachable Machine prediction array
-function findClassIndex(predictions, targetKey) {
-  const exactIdx = predictions.findIndex(function (p) {
-    return p.className === targetKey;
-  });
-  if (exactIdx !== -1) {
-    return exactIdx;
-  }
-
-  return predictions.findIndex(function (p) {
-    const name = String(p.className || "").toLowerCase();
-    if (targetKey === "01_Upright_Natural") {
-      return name.includes("upright") || name.includes("natural") || name.includes("neutral");
-    }
-    if (targetKey === "02_Forward_Head") {
-      return name.includes("forward") || name.includes("head");
-    }
-    if (targetKey === "03_Slouched_Back") {
-      return name.includes("slouch");
-    }
-    if (targetKey === "04_Side_Lean") {
-      return name.includes("side") || name.includes("lean");
-    }
-    return false;
-  });
-}
-
-// Application Runtime State
+// ============================================================================
+// Single Source of Truth Application State
+// ============================================================================
 const state = {
+  appState: APP_STATE.IDLE,
+  sessionToken: 0,
+  isPaused: false,
+
   model: null,
-  maxPredictions: 0,
+  modelPromise: null,
   webcam: null,
+  webcamReady: false,
   mirrorCamera: true,
   frameBufferCanvas: null,
-  isRunning: false,
-  isStarting: false,
   rafId: null,
+  bgIntervalId: null,
+  bgBusy: false,
+
   soundEnabled: true,
   audioCtx: null,
+  theme: "light",
+  reduceMotion: false,
 
-  // 5-frame moving average buffer: array of arrays of class probabilities
-  smoothingBuffer: [],
+  // Desktop notifications & Document PiP Mini View
+  notifEnabled: false,
+  lastPostureNotifAt: 0,
+  pipWindow: null,
+  pipRefs: null,
 
-  // 1-click multi-angle upright calibration state
+  // Calibration state
   calibration: null,
-  isCalibrating: false,
+  isCapturingBaseline: false,
+  calibrationPhase: "idle", // "idle" | "countdown" | "capturing"
+  calibrationCountdownSec: 0,
+  calibrationCountdownTimerId: null,
   calibrationSamples: [],
+  stabilityHistory: [],
+  isHoldingStill: false,
+  keypointsReady: false,
+
+  // 5-frame moving average buffer
+  smoothingBuffer: [],
 
   // 10-second continuous poor posture drift tracking
   driftElapsedMs: 0,
   lastFrameTimestamp: null,
   driftChimeTriggered: false,
+  driftAlertActive: false,
+  currentPostureLabel: "Uncertain",
+  currentPostureTone: "muted",
+  currentShortCue: "Sit tall to clear",
+
+  // Session upright summary metrics
+  sessionActiveMs: 0,
+  sessionUprightMs: 0,
+  uprightStreakMs: 0,
 
   // 20-20-20 micro-break timer (20 minutes = 1200 seconds)
   breakRemainingSec: 20 * 60,
   breakIntervalId: null,
   breakRunning: false,
+  breakAlertActive: false,
 
-  // Unseen test image evaluator results
+  // Independent unseen test image evaluator state
   evalFiles: [],
   evalResults: []
 };
 
 // DOM References
 const dom = {
-  topSessionBtn: document.getElementById("top-session-btn"),
-  landingStartBtn: document.getElementById("landing-start-btn"),
-  soundToggleBtn: document.getElementById("sound-toggle-btn"),
-  calibrateBtn: document.getElementById("calibrate-btn"),
-  mirrorToggleBtn: document.getElementById("mirror-toggle-btn"),
-  calibrationStatus: document.getElementById("calibration-status"),
-  calibrationResetBtn: document.getElementById("calibration-reset-btn"),
-  modelVersionLabel: document.getElementById("model-version-label"),
+  dynamicFavicon: document.getElementById("dynamic-favicon"),
+  aboutOpenBtn: document.getElementById("about-open-btn"),
+  aboutDialog: document.getElementById("about-dialog"),
+  aboutCloseBtn: document.getElementById("about-close-btn"),
 
-  setupScreen: document.getElementById("setup-screen"),
-  landingAsciiStage: document.getElementById("landing-ascii-stage"),
-  setupError: document.getElementById("setup-error"),
-  setupErrorTitle: document.getElementById("setup-error-title"),
-  setupErrorDetail: document.getElementById("setup-error-detail"),
+  shortcutsOpenBtn: document.getElementById("shortcuts-open-btn"),
+  shortcutsDialog: document.getElementById("shortcuts-dialog"),
+  shortcutsCloseBtn: document.getElementById("shortcuts-close-btn"),
+
+  settingsOpenBtn: document.getElementById("settings-open-btn"),
+  settingsDialog: document.getElementById("settings-dialog"),
+  settingsDoneBtn: document.getElementById("settings-done-btn"),
+  themeLightBtn: document.getElementById("theme-light-btn"),
+  themeDarkBtn: document.getElementById("theme-dark-btn"),
+  settingReduceMotion: document.getElementById("setting-reduce-motion"),
+  settingAudio: document.getElementById("setting-audio"),
+  settingNotifications: document.getElementById("setting-notifications"),
+  settingNotifStatus: document.getElementById("setting-notif-status"),
+  settingMirror: document.getElementById("setting-mirror"),
+
+  sessionStatusPill: document.getElementById("session-status-pill"),
+  sessionStatusText: document.getElementById("session-status-text"),
+  topSessionBtn: document.getElementById("top-session-btn"),
+
+  idleScreen: document.getElementById("idle-screen"),
+  landingFigureStage: document.getElementById("landing-figure-stage"),
+  beginCalibrationBtn: document.getElementById("begin-calibration-btn"),
+
+  errorScreen: document.getElementById("error-screen"),
+  errorTitle: document.getElementById("error-title"),
+  errorDetail: document.getElementById("error-detail"),
+  errorRetryBtn: document.getElementById("error-retry-btn"),
+  errorBackBtn: document.getElementById("error-back-btn"),
 
   workspaceScreen: document.getElementById("workspace-screen"),
   webcamCanvas: document.getElementById("webcam-canvas"),
   cameraLoading: document.getElementById("camera-loading"),
-  asciiStage: document.getElementById("ascii-stage"),
+  cameraPausedOverlay: document.getElementById("camera-paused-overlay"),
+  mirrorToggleBtn: document.getElementById("mirror-toggle-btn"),
+  soundToggleBtn: document.getElementById("sound-toggle-btn"),
+  pipToggleBtn: document.getElementById("pip-toggle-btn"),
+  stripCancelBtn: document.getElementById("strip-cancel-btn"),
+  calibratedAngleBadge: document.getElementById("calibrated-angle-badge"),
+  controlHint: document.getElementById("control-hint"),
 
+  telemetryNeckRatio: document.getElementById("telemetry-neck-ratio"),
+  telemetryShoulderTilt: document.getElementById("telemetry-shoulder-tilt"),
+  telemetryFaceDistance: document.getElementById("telemetry-face-distance"),
+
+  companionCard: document.getElementById("companion-card"),
+  companionModeTag: document.getElementById("companion-mode-tag"),
+  figureStage: document.getElementById("figure-stage"),
+
+  calibrationPanel: document.getElementById("calibration-panel"),
+  readyFaceBadge: document.getElementById("ready-face-badge"),
+  readyShouldersBadge: document.getElementById("ready-shoulders-badge"),
+  readyStillBadge: document.getElementById("ready-still-badge"),
+  calibrationProgressBlock: document.getElementById("calibration-progress-block"),
+  calibrationProgress: document.getElementById("calibration-progress"),
+  calibrationBarFill: document.getElementById("calibration-bar-fill"),
+  captureBaselineBtn: document.getElementById("capture-baseline-btn"),
+  cancelCalibrationBtn: document.getElementById("cancel-calibration-btn"),
+
+  monitoringPanel: document.getElementById("monitoring-panel"),
+  readoutBlock: document.getElementById("readout-block"),
   postureReadout: document.getElementById("posture-readout"),
+  postureStatusBadge: document.getElementById("posture-status-badge"),
+  driftAlertBanner: document.getElementById("drift-alert-banner"),
   postureAction: document.getElementById("posture-action"),
-  confidenceValue: document.getElementById("confidence-value"),
-  confidenceFill: document.getElementById("confidence-fill"),
   confidenceProgressbar: document.getElementById("confidence-progressbar"),
+  confidenceFill: document.getElementById("confidence-fill"),
+  confidenceMarker: document.getElementById("confidence-marker"),
+  confidenceLabel: document.getElementById("confidence-label"),
+  confidenceCalTag: document.getElementById("confidence-cal-tag"),
 
   driftTimerValue: document.getElementById("drift-timer-value"),
-  driftPrompt: document.getElementById("drift-prompt"),
+  driftBarFill: document.getElementById("drift-bar-fill"),
+  driftSubnote: document.getElementById("drift-subnote"),
 
   breakTimerValue: document.getElementById("break-timer-value"),
   breakStartBtn: document.getElementById("break-start-btn"),
   breakPauseBtn: document.getElementById("break-pause-btn"),
   breakResetBtn: document.getElementById("break-reset-btn"),
-  breakPrompt: document.getElementById("break-prompt"),
+  breakSubnote: document.getElementById("break-subnote"),
 
+  sessionUprightPct: document.getElementById("session-upright-pct"),
+  sessionStreakValue: document.getElementById("session-streak-value"),
+  recalibrateBtn: document.getElementById("recalibrate-btn"),
+  pauseSessionBtn: document.getElementById("pause-session-btn"),
+
+  geoDebugReadout: document.getElementById("geo-debug-readout"),
   evalFileInput: document.getElementById("eval-file-input"),
   evalRunBtn: document.getElementById("eval-run-btn"),
   evalDownloadBtn: document.getElementById("eval-download-btn"),
   evalStatusText: document.getElementById("eval-status-text"),
   evalError: document.getElementById("eval-error"),
   evalTableWrapper: document.getElementById("eval-table-wrapper"),
-  evalTableBody: document.getElementById("eval-table-body"),
-  geoDebugReadout: document.getElementById("geo-debug-readout")
+  evalTableBody: document.getElementById("eval-table-body")
 };
+
+// ============================================================================
+// Persisted Preferences (localStorage with Safe Fallback)
+// ============================================================================
+const STORAGE_KEYS = {
+  THEME: "ergoguard_theme",
+  REDUCE_MOTION: "ergoguard_reduce_motion",
+  MIRROR: "ergoguard_mirror",
+  SOUND: "ergoguard_sound"
+};
+
+function applyThemeAndMotion() {
+  if (typeof document !== "undefined" && document.documentElement) {
+    document.documentElement.setAttribute("data-theme", state.theme);
+    document.documentElement.setAttribute("data-reduce-motion", String(state.reduceMotion));
+  }
+
+  dom.themeLightBtn.setAttribute("aria-pressed", String(state.theme === "light"));
+  dom.themeDarkBtn.setAttribute("aria-pressed", String(state.theme === "dark"));
+  dom.settingReduceMotion.setAttribute("aria-checked", String(state.reduceMotion));
+
+  blockCompanion.setReducedMotion(state.reduceMotion);
+  syncPipThemeAndMotion();
+}
+
+function setTheme(nextTheme) {
+  state.theme = nextTheme === "dark" ? "dark" : "light";
+  savePreferences();
+  applyThemeAndMotion();
+}
+
+function toggleReduceMotion() {
+  state.reduceMotion = !state.reduceMotion;
+  savePreferences();
+  applyThemeAndMotion();
+}
+
+function setButtonLabel(btn, text) {
+  if (!btn) {
+    return;
+  }
+  const labelSpan = typeof btn.querySelector === "function" ? btn.querySelector(".btn-label") : null;
+  if (labelSpan) {
+    labelSpan.textContent = text;
+  } else {
+    btn.textContent = text;
+  }
+}
+
+function flashKeyPress(btn) {
+  if (!btn || state.reduceMotion) {
+    return;
+  }
+  if (btn._keyFlashTimer) {
+    window.clearTimeout(btn._keyFlashTimer);
+  }
+  btn.classList.add("is-key-pressed");
+  btn._keyFlashTimer = window.setTimeout(function () {
+    btn.classList.remove("is-key-pressed");
+    btn._keyFlashTimer = null;
+  }, 140);
+}
+
+function syncAudioMirrorControls() {
+  dom.mirrorToggleBtn.setAttribute("aria-pressed", String(state.mirrorCamera));
+  dom.mirrorToggleBtn.textContent = state.mirrorCamera ? "Mirror: On" : "Mirror: Off";
+  dom.settingMirror.setAttribute("aria-checked", String(state.mirrorCamera));
+
+  dom.soundToggleBtn.setAttribute("aria-pressed", String(state.soundEnabled));
+  setButtonLabel(dom.soundToggleBtn, state.soundEnabled ? "Audio: On" : "Audio: Off");
+  dom.settingAudio.setAttribute("aria-checked", String(state.soundEnabled));
+}
+
+function loadPreferences() {
+  const prefersDark =
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-color-scheme: dark)").matches;
+  const prefersReduced =
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  state.theme = prefersDark ? "dark" : "light";
+  state.reduceMotion = Boolean(prefersReduced);
+
+  try {
+    const savedTheme = window.localStorage.getItem(STORAGE_KEYS.THEME);
+    if (savedTheme === "dark" || savedTheme === "light") {
+      state.theme = savedTheme;
+    }
+    const savedMotion = window.localStorage.getItem(STORAGE_KEYS.REDUCE_MOTION);
+    if (savedMotion === "true" || savedMotion === "false") {
+      state.reduceMotion = savedMotion === "true";
+    }
+    const savedMirror = window.localStorage.getItem(STORAGE_KEYS.MIRROR);
+    if (savedMirror === "true" || savedMirror === "false") {
+      state.mirrorCamera = savedMirror === "true";
+    }
+    const savedSound = window.localStorage.getItem(STORAGE_KEYS.SOUND);
+    if (savedSound === "true" || savedSound === "false") {
+      state.soundEnabled = savedSound === "true";
+    }
+  } catch (e) {
+    // Ignore storage access errors in private browsing or restricted contexts
+  }
+
+  syncAudioMirrorControls();
+}
+
+function savePreferences() {
+  try {
+    window.localStorage.setItem(STORAGE_KEYS.THEME, state.theme);
+    window.localStorage.setItem(STORAGE_KEYS.REDUCE_MOTION, String(state.reduceMotion));
+    window.localStorage.setItem(STORAGE_KEYS.MIRROR, String(state.mirrorCamera));
+    window.localStorage.setItem(STORAGE_KEYS.SOUND, String(state.soundEnabled));
+  } catch (e) {
+    // Ignore storage write errors
+  }
+}
 
 // ============================================================================
 // Initialization
 // ============================================================================
 function initApp() {
-  dom.modelVersionLabel.textContent = CONFIG.MODEL_VERSION;
-  asciiCompanion.init(dom.asciiStage, dom.landingAsciiStage);
-  updateDriftUI(0);
+  loadPreferences();
+  blockCompanion.init(dom.figureStage, dom.landingFigureStage);
+  applyThemeAndMotion();
+  updateDriftUI(0, false);
   updateBreakTimerUI();
-  updateCalibrationUI();
+  syncBreakButtons();
+  resetSessionSummary();
+  updateTelemetryRibbon(null, null);
+  updateGeoDebugReadout(null, null);
+  syncNotificationUI();
+  syncScreenVisibility();
+  updateTabPresence();
 
-  // Session start/stop listeners
-  dom.topSessionBtn.addEventListener("click", handleTopSessionToggle);
-  dom.landingStartBtn.addEventListener("click", startSession);
+  // About modal listeners (never interrupts active webcam session)
+  dom.aboutOpenBtn.addEventListener("click", openAboutDialog);
+  dom.aboutCloseBtn.addEventListener("click", closeAboutDialog);
+  dom.aboutDialog.addEventListener("click", function (event) {
+    if (event.target === dom.aboutDialog) {
+      closeAboutDialog();
+    }
+  });
 
-  // Camera & sound control listeners
-  dom.soundToggleBtn.addEventListener("click", toggleSoundAlerts);
-  dom.calibrateBtn.addEventListener("click", startCalibrationCapture);
-  dom.calibrationResetBtn.addEventListener("click", resetCalibration);
+  // Shortcuts modal listeners
+  dom.shortcutsOpenBtn.addEventListener("click", openShortcutsDialog);
+  dom.shortcutsCloseBtn.addEventListener("click", closeShortcutsDialog);
+  dom.shortcutsDialog.addEventListener("click", function (event) {
+    if (event.target === dom.shortcutsDialog) {
+      closeShortcutsDialog();
+    }
+  });
+
+  // Settings modal listeners (never interrupts active webcam session)
+  dom.settingsOpenBtn.addEventListener("click", openSettingsDialog);
+  dom.settingsDoneBtn.addEventListener("click", closeSettingsDialog);
+  dom.settingsDialog.addEventListener("click", function (event) {
+    if (event.target === dom.settingsDialog) {
+      closeSettingsDialog();
+    }
+  });
+  dom.themeLightBtn.addEventListener("click", function () { setTheme("light"); });
+  dom.themeDarkBtn.addEventListener("click", function () { setTheme("dark"); });
+  dom.settingReduceMotion.addEventListener("click", toggleReduceMotion);
+  dom.settingAudio.addEventListener("click", toggleSoundAlerts);
+  dom.settingNotifications.addEventListener("click", toggleNotifications);
+  dom.settingMirror.addEventListener("click", toggleMirrorCamera);
+
+  // Primary navigation & FSM listeners
+  dom.topSessionBtn.addEventListener("click", handleTopAction);
+  dom.beginCalibrationBtn.addEventListener("click", beginCalibration);
+  dom.errorRetryBtn.addEventListener("click", beginCalibration);
+  dom.errorBackBtn.addEventListener("click", stopSessionToIdle);
+
+  // Calibration controls
+  dom.captureBaselineBtn.addEventListener("click", startBaselineCapture);
+  dom.cancelCalibrationBtn.addEventListener("click", stopSessionToIdle);
+  dom.stripCancelBtn.addEventListener("click", stopSessionToIdle);
+
+  // Monitoring & camera controls
+  dom.recalibrateBtn.addEventListener("click", enterRecalibration);
+  dom.pauseSessionBtn.addEventListener("click", togglePauseSession);
   dom.mirrorToggleBtn.addEventListener("click", toggleMirrorCamera);
+  dom.soundToggleBtn.addEventListener("click", toggleSoundAlerts);
+  dom.pipToggleBtn.addEventListener("click", toggleMiniView);
 
   // 20-20-20 break timer listeners
   dom.breakStartBtn.addEventListener("click", startBreakTimer);
   dom.breakPauseBtn.addEventListener("click", pauseBreakTimer);
   dom.breakResetBtn.addEventListener("click", resetBreakTimer);
 
-  // Batch CSV Evaluator listeners
+  // Independent CSV evaluator listeners
   dom.evalFileInput.addEventListener("change", handleEvalFileSelection);
   dom.evalRunBtn.addEventListener("click", runBatchEvaluation);
   dom.evalDownloadBtn.addEventListener("click", downloadEvaluationCSV);
+
+  // Background-tab visibility & keyboard shortcuts
+  document.addEventListener("visibilitychange", handleVisibilityChange);
+  document.addEventListener("keydown", handleKeyboardShortcuts);
 }
 
-function handleTopSessionToggle() {
-  if (state.isRunning) {
-    stopSession();
-  } else if (!state.isStarting) {
-    startSession();
+function openSettingsDialog() {
+  if (!dom.settingsDialog) {
+    return;
+  }
+  syncNotificationUI();
+  if (typeof dom.settingsDialog.showModal === "function") {
+    if (!dom.settingsDialog.open) {
+      dom.settingsDialog.showModal();
+    }
+  } else {
+    dom.settingsDialog.setAttribute("open", "");
+  }
+}
+
+function closeSettingsDialog() {
+  if (!dom.settingsDialog) {
+    return;
+  }
+  if (typeof dom.settingsDialog.close === "function" && dom.settingsDialog.open) {
+    dom.settingsDialog.close();
+  } else {
+    dom.settingsDialog.removeAttribute("open");
+  }
+}
+
+function openAboutDialog() {
+  if (!dom.aboutDialog) {
+    return;
+  }
+  if (typeof dom.aboutDialog.showModal === "function") {
+    if (!dom.aboutDialog.open) {
+      dom.aboutDialog.showModal();
+    }
+  } else {
+    dom.aboutDialog.setAttribute("open", "");
+  }
+}
+
+function closeAboutDialog() {
+  if (!dom.aboutDialog) {
+    return;
+  }
+  if (typeof dom.aboutDialog.close === "function" && dom.aboutDialog.open) {
+    dom.aboutDialog.close();
+  } else {
+    dom.aboutDialog.removeAttribute("open");
+  }
+}
+
+function openShortcutsDialog() {
+  if (!dom.shortcutsDialog) {
+    return;
+  }
+  if (typeof dom.shortcutsDialog.showModal === "function") {
+    if (!dom.shortcutsDialog.open) {
+      dom.shortcutsDialog.showModal();
+    }
+  } else {
+    dom.shortcutsDialog.setAttribute("open", "");
+  }
+}
+
+function closeShortcutsDialog() {
+  if (!dom.shortcutsDialog) {
+    return;
+  }
+  if (typeof dom.shortcutsDialog.close === "function" && dom.shortcutsDialog.open) {
+    dom.shortcutsDialog.close();
+  } else {
+    dom.shortcutsDialog.removeAttribute("open");
+  }
+}
+
+function handleKeyboardShortcuts(event) {
+  if (event.metaKey || event.ctrlKey || event.altKey) {
+    return;
+  }
+
+  const target = event.target;
+  if (target) {
+    const tag = String(target.tagName || "").toUpperCase();
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target.isContentEditable) {
+      return;
+    }
+  }
+
+  // '?' opens or closes the quick shortcuts dialog from any screen (unless About/Settings is open)
+  if (event.key === "?") {
+    if ((dom.aboutDialog && dom.aboutDialog.open) || (dom.settingsDialog && dom.settingsDialog.open)) {
+      return;
+    }
+    event.preventDefault();
+    if (dom.shortcutsDialog && dom.shortcutsDialog.open) {
+      closeShortcutsDialog();
+    } else {
+      openShortcutsDialog();
+    }
+    return;
+  }
+
+  if (state.appState !== APP_STATE.MONITORING) {
+    return;
+  }
+  if (
+    (dom.aboutDialog && dom.aboutDialog.open) ||
+    (dom.settingsDialog && dom.settingsDialog.open) ||
+    (dom.shortcutsDialog && dom.shortcutsDialog.open)
+  ) {
+    return;
+  }
+
+  if (event.code === "Space" || event.key === " ") {
+    event.preventDefault();
+    flashKeyPress(dom.pauseSessionBtn);
+    togglePauseSession();
+    return;
+  }
+
+  const key = String(event.key || "").toLowerCase();
+  if (key === "c") {
+    flashKeyPress(dom.recalibrateBtn);
+    enterRecalibration();
+  } else if (key === "m") {
+    flashKeyPress(dom.soundToggleBtn);
+    toggleSoundAlerts();
+  } else if (key === "p") {
+    flashKeyPress(dom.pipToggleBtn);
+    toggleMiniView();
+  }
+}
+
+function showControlHint(message, isWarning) {
+  if (!dom.controlHint) {
+    return;
+  }
+  if (!message) {
+    dom.controlHint.textContent = "";
+    dom.controlHint.hidden = true;
+    dom.controlHint.classList.remove("is-warning");
+    return;
+  }
+  dom.controlHint.textContent = message;
+  dom.controlHint.classList.toggle("is-warning", Boolean(isWarning));
+  dom.controlHint.hidden = false;
+}
+
+function isPipSupported() {
+  return Boolean(
+    typeof window !== "undefined" &&
+      window.documentPictureInPicture &&
+      typeof window.documentPictureInPicture.requestWindow === "function"
+  );
+}
+
+function handleTopAction() {
+  if (state.appState === APP_STATE.IDLE || state.appState === APP_STATE.ERROR) {
+    beginCalibration();
+  } else {
+    stopSessionToIdle();
+  }
+}
+
+function syncScreenVisibility() {
+  const s = state.appState;
+  const isMonitoring = s === APP_STATE.MONITORING;
+
+  dom.idleScreen.hidden = s !== APP_STATE.IDLE;
+  dom.errorScreen.hidden = s !== APP_STATE.ERROR;
+  dom.workspaceScreen.hidden = s !== APP_STATE.CALIBRATING && !isMonitoring;
+  dom.calibrationPanel.hidden = s !== APP_STATE.CALIBRATING;
+  dom.monitoringPanel.hidden = !isMonitoring;
+
+  dom.stripCancelBtn.hidden = s !== APP_STATE.CALIBRATING;
+  dom.pipToggleBtn.hidden = !isMonitoring || !isPipSupported();
+  dom.calibratedAngleBadge.hidden = !isMonitoring || !state.calibration;
+  dom.cameraPausedOverlay.hidden = !(isMonitoring && state.isPaused);
+
+  if (isMonitoring && !isPipSupported() && dom.controlHint.hidden) {
+    showControlHint(
+      "Mini view unavailable in this browser. Desktop notifications and tab alerts remain active.",
+      false
+    );
+  } else if (!isMonitoring) {
+    showControlHint("", false);
+  }
+
+  dom.sessionStatusPill.className = "status-pill";
+  if (s === APP_STATE.IDLE) {
+    dom.sessionStatusPill.classList.add("status-idle");
+    dom.sessionStatusText.textContent = "Ready";
+    dom.topSessionBtn.textContent = "Begin calibration";
+    dom.topSessionBtn.className = "btn btn-primary";
+  } else if (s === APP_STATE.CALIBRATING) {
+    dom.sessionStatusPill.classList.add("status-calibrating");
+    dom.sessionStatusText.textContent = "Calibrating";
+    dom.companionModeTag.textContent = "Calibrating";
+    dom.companionModeTag.classList.remove("is-alert");
+    dom.topSessionBtn.textContent = "Cancel";
+    dom.topSessionBtn.className = "btn btn-secondary";
+  } else if (isMonitoring) {
+    if (state.isPaused) {
+      dom.sessionStatusPill.classList.add("status-paused");
+      dom.sessionStatusText.textContent = "Session paused";
+      dom.companionModeTag.textContent = "Paused";
+      dom.companionModeTag.classList.remove("is-alert");
+      setButtonLabel(dom.pauseSessionBtn, "Resume session");
+    } else {
+      dom.sessionStatusPill.classList.add("status-active");
+      dom.sessionStatusText.textContent = "Session active";
+      syncCompanionModeTag();
+      setButtonLabel(dom.pauseSessionBtn, "Pause session");
+    }
+    dom.topSessionBtn.textContent = "Stop session";
+    dom.topSessionBtn.className = "btn btn-secondary";
+  } else if (s === APP_STATE.ERROR) {
+    dom.sessionStatusPill.classList.add("status-calibrating");
+    dom.sessionStatusText.textContent = "Camera error";
+    dom.topSessionBtn.textContent = "Try again";
+    dom.topSessionBtn.className = "btn btn-primary";
+  }
+}
+
+function syncCompanionModeTag() {
+  if (!dom.companionModeTag) {
+    return;
+  }
+  if (state.appState !== APP_STATE.MONITORING) {
+    dom.companionModeTag.classList.remove("is-alert");
+    return;
+  }
+  if (state.isPaused) {
+    dom.companionModeTag.textContent = "Paused";
+    dom.companionModeTag.classList.remove("is-alert");
+  } else if (state.driftAlertActive) {
+    dom.companionModeTag.textContent = "Alert \u00B7 10s";
+    dom.companionModeTag.classList.add("is-alert");
+  } else {
+    dom.companionModeTag.textContent = "Live";
+    dom.companionModeTag.classList.remove("is-alert");
   }
 }
 
 // ============================================================================
-// Model Loading (Shared by Live Webcam & Batch Test Evaluator)
+// Deduped Model Loader (Safe for Simultaneous Calibration & CSV Evaluation)
 // ============================================================================
 function getModelEndpoints() {
   const base = CONFIG.MODEL_URL.endsWith("/") ? CONFIG.MODEL_URL : CONFIG.MODEL_URL + "/";
@@ -760,29 +1158,40 @@ function getModelEndpoints() {
   };
 }
 
-async function ensureModelLoaded() {
+function ensureModelLoaded() {
   if (state.model) {
-    return state.model;
+    return Promise.resolve(state.model);
+  }
+  if (state.modelPromise) {
+    return state.modelPromise;
   }
   if (typeof tmPose === "undefined") {
-    throw new Error("Teachable Machine Pose library failed to load. Check your internet connection for CDN scripts.");
-  }
-  const { modelURL, metadataURL } = getModelEndpoints();
-  try {
-    state.model = await tmPose.load(modelURL, metadataURL);
-    state.maxPredictions = state.model.getTotalClasses();
-    return state.model;
-  } catch (err) {
-    throw new Error(
-      "Model files could not be loaded from " +
-      CONFIG.MODEL_URL +
-      ". Verify your internet connection or place model.json, metadata.json, and weights.bin inside my_model/."
+    return Promise.reject(
+      new Error("Teachable Machine Pose library failed to load. Check your internet connection for CDN scripts.")
     );
   }
+
+  const { modelURL, metadataURL } = getModelEndpoints();
+  state.modelPromise = tmPose
+    .load(modelURL, metadataURL)
+    .then(function (loadedModel) {
+      state.model = loadedModel;
+      return loadedModel;
+    })
+    .catch(function () {
+      state.modelPromise = null;
+      throw new Error(
+        "Model files could not be loaded from " +
+          CONFIG.MODEL_URL +
+          ". Verify your internet connection or place model.json, metadata.json, and weights.bin inside my_model/."
+      );
+    });
+
+  return state.modelPromise;
 }
 
 // ============================================================================
-// Web Audio API Synthesized Chime (Zero external MP3 assets)
+// Web Audio API Synthesized Chime (Zero external audio files)
 // ============================================================================
 function unlockAudioContext() {
   const AudioContextClass = window.AudioContext || window.webkitAudioContext;
@@ -797,7 +1206,7 @@ function unlockAudioContext() {
   }
 }
 
-function playGentleChime() {
+function playToneSequence(notes, stepSec, durationSec, peakGain) {
   if (!state.soundEnabled) {
     return;
   }
@@ -809,33 +1218,46 @@ function playGentleChime() {
   const ctx = state.audioCtx;
   const now = ctx.currentTime;
 
-  // Soft two-note warm chime (E5 -> G5)
-  const notes = [523.25, 659.25];
-  notes.forEach(function (freq, index) {
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    const startTime = now + index * 0.14;
-    const duration = 0.36;
+  notes.forEach(function (note, index) {
+    const startTime = now + index * stepSec;
 
-    osc.type = "sine";
-    osc.frequency.setValueAtTime(freq, startTime);
+    // Layer clean sine + subtle triangle overtone for a crisp, pleasant desk chime
+    ["sine", "triangle"].forEach(function (waveType, layerIdx) {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      const layerGain = layerIdx === 0 ? peakGain : peakGain * 0.28;
 
-    gain.gain.setValueAtTime(0.0001, startTime);
-    gain.gain.exponentialRampToValueAtTime(0.08, startTime + 0.03);
-    gain.gain.exponentialRampToValueAtTime(0.0001, startTime + duration);
+      osc.type = waveType;
+      osc.frequency.setValueAtTime(note, startTime);
 
-    osc.connect(gain);
-    gain.connect(ctx.destination);
+      gain.gain.setValueAtTime(0.0001, startTime);
+      gain.gain.exponentialRampToValueAtTime(layerGain, startTime + 0.025);
+      gain.gain.exponentialRampToValueAtTime(0.0001, startTime + durationSec);
 
-    osc.start(startTime);
-    osc.stop(startTime + duration + 0.02);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+
+      osc.start(startTime);
+      osc.stop(startTime + durationSec + 0.02);
+    });
   });
+}
+
+// Distinct 2-tone ergonomic posture drift chime (D5 -> A4, separated by 140ms)
+function playDriftChime() {
+  playToneSequence([587.33, 440.0], 0.14, 0.34, 0.09);
+}
+
+// Distinct gentle 3-note rising chime for 20-20-20 micro-breaks (C5 -> E5 -> G5)
+function playBreakChime() {
+  playToneSequence([523.25, 659.25, 783.99], 0.13, 0.36, 0.08);
 }
 
 function toggleSoundAlerts() {
   state.soundEnabled = !state.soundEnabled;
-  dom.soundToggleBtn.setAttribute("aria-pressed", String(state.soundEnabled));
-  dom.soundToggleBtn.textContent = state.soundEnabled ? "Sound alerts: On" : "Sound alerts: Off";
+  syncAudioMirrorControls();
+  savePreferences();
+  syncMiniView();
   if (state.soundEnabled) {
     unlockAudioContext();
   }
@@ -843,62 +1265,901 @@ function toggleSoundAlerts() {
 
 function toggleMirrorCamera() {
   state.mirrorCamera = !state.mirrorCamera;
-  dom.mirrorToggleBtn.setAttribute("aria-pressed", String(state.mirrorCamera));
-  dom.mirrorToggleBtn.textContent = state.mirrorCamera ? "Mirror camera: On" : "Mirror camera: Off";
+  syncAudioMirrorControls();
+  savePreferences();
 
-  // Clear temporal buffer and active calibration because horizontal X geometry flipped
   state.smoothingBuffer = [];
-  if (state.calibration || state.isCalibrating) {
-    resetCalibration();
+
+  if (state.appState === APP_STATE.CALIBRATING && state.calibrationPhase !== "idle") {
+    cancelCalibrationCapture();
   }
 }
 
-// ============================================================================
-// 1-Click Multi-Angle Upright Calibration
-// ============================================================================
-function startCalibrationCapture() {
-  if (!state.isRunning) {
-    return;
-  }
-  state.isCalibrating = true;
-  state.calibrationSamples = [];
-  updateCalibrationUI();
-}
-
-function resetCalibration() {
-  state.calibration = null;
-  state.isCalibrating = false;
-  state.calibrationSamples = [];
-  updateCalibrationUI();
-}
-
-function updateCalibrationUI() {
-  if (state.isCalibrating) {
-    const count = state.calibrationSamples.length;
-    dom.calibrateBtn.disabled = true;
-    dom.calibrateBtn.textContent = "Calibrating...";
-    dom.calibrationStatus.textContent =
-      "Hold upright posture (" + count + "/" + CALIBRATION_TARGET_FRAMES + ")...";
-    dom.calibrationStatus.classList.remove("is-calibrated");
-    dom.calibrationResetBtn.hidden = true;
+function togglePauseSession() {
+  if (state.appState !== APP_STATE.MONITORING) {
     return;
   }
 
-  dom.calibrateBtn.disabled = !state.isRunning;
-  dom.calibrateBtn.textContent = "Calibrate upright";
-
-  if (state.calibration) {
-    dom.calibrationStatus.textContent = "Calibrated for current angle";
-    dom.calibrationStatus.classList.add("is-calibrated");
-    dom.calibrationResetBtn.hidden = false;
+  state.isPaused = !state.isPaused;
+  if (state.isPaused) {
+    stopBackgroundLoop();
+    pauseBreakTimer();
+    blockCompanion.pauseAll();
   } else {
-    dom.calibrationStatus.textContent = "Not calibrated";
-    dom.calibrationStatus.classList.remove("is-calibrated");
-    dom.calibrationResetBtn.hidden = true;
+    state.lastFrameTimestamp = performance.now();
+    startBreakTimer();
+    blockCompanion.setState("Uncertain");
+    if (document.hidden) {
+      startBackgroundLoop(state.sessionToken);
+    }
+  }
+  syncScreenVisibility();
+  updateTabPresence();
+}
+
+// ============================================================================
+// Desktop Notifications (Permission-Safe, 30s Cooldown, Tag Replacement)
+// ============================================================================
+function setSettingNotifStatus(message) {
+  if (!dom.settingNotifStatus) {
+    return;
+  }
+  if (!message) {
+    dom.settingNotifStatus.textContent = "";
+    dom.settingNotifStatus.hidden = true;
+    return;
+  }
+  dom.settingNotifStatus.textContent = message;
+  dom.settingNotifStatus.hidden = false;
+}
+
+function syncNotificationUI() {
+  if (!dom.settingNotifications) {
+    return;
+  }
+  const supported = typeof window !== "undefined" && "Notification" in window;
+  if (!supported) {
+    state.notifEnabled = false;
+    dom.settingNotifications.disabled = true;
+    dom.settingNotifications.setAttribute("aria-checked", "false");
+    setSettingNotifStatus("Desktop notifications are not supported in this browser.");
+    return;
+  }
+
+  if (Notification.permission !== "granted") {
+    state.notifEnabled = false;
+  }
+  dom.settingNotifications.disabled = false;
+  dom.settingNotifications.setAttribute("aria-checked", String(state.notifEnabled));
+  if (Notification.permission === "denied") {
+    setSettingNotifStatus("Browser blocked notifications. Allow them in site settings.");
+  } else {
+    setSettingNotifStatus("");
   }
 }
 
-function extractPoseMetrics(pose, minScore) {
+async function toggleNotifications() {
+  if (typeof window === "undefined" || !("Notification" in window)) {
+    setSettingNotifStatus("Desktop notifications are not supported in this browser.");
+    return;
+  }
+
+  if (state.notifEnabled) {
+    state.notifEnabled = false;
+    syncNotificationUI();
+    return;
+  }
+
+  let perm = Notification.permission;
+  if (perm === "default") {
+    try {
+      perm = await Notification.requestPermission();
+    } catch (e) {
+      perm = "denied";
+    }
+  }
+
+  if (perm === "granted") {
+    state.notifEnabled = true;
+    syncNotificationUI();
+  } else {
+    state.notifEnabled = false;
+    syncNotificationUI();
+    setSettingNotifStatus(
+      "Browser blocked notifications. Allow them in site settings to get tab-switch alerts."
+    );
+  }
+}
+
+function firePostureNotification(postureLabel, fixTip) {
+  if (
+    !state.notifEnabled ||
+    typeof window === "undefined" ||
+    !("Notification" in window) ||
+    Notification.permission !== "granted"
+  ) {
+    return;
+  }
+
+  const now = Date.now();
+  if (now - state.lastPostureNotifAt < 30000) {
+    return;
+  }
+  state.lastPostureNotifAt = now;
+
+  try {
+    const notif = new Notification("Posture check: " + postureLabel, {
+      body: fixTip,
+      tag: "ergoguard-posture",
+      renotify: true
+    });
+    notif.onclick = function () {
+      window.focus();
+      notif.close();
+    };
+  } catch (e) {
+    // Ignore browser notification errors
+  }
+}
+
+function fireBreakNotification() {
+  if (
+    !state.notifEnabled ||
+    typeof window === "undefined" ||
+    !("Notification" in window) ||
+    Notification.permission !== "granted"
+  ) {
+    return;
+  }
+
+  try {
+    const notif = new Notification("Time for a 20-second break", {
+      body: "Look 20 feet away, drop your shoulders, and blink.",
+      tag: "ergoguard-break",
+      renotify: true
+    });
+    notif.onclick = function () {
+      window.focus();
+      notif.close();
+    };
+  } catch (e) {
+    // Ignore browser notification errors
+  }
+}
+
+// ============================================================================
+// Dynamic Tab Title & Inline SVG Favicon
+// ============================================================================
+function buildDotFavicon(hexColor) {
+  const encoded = encodeURIComponent(hexColor);
+  return (
+    "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='6' fill='" +
+    encoded +
+    "'/%3E%3C/svg%3E"
+  );
+}
+
+function updateTabPresence() {
+  if (typeof document === "undefined") {
+    return;
+  }
+
+  let title = "ErgoGuard AI";
+  let dotColor = "#141916";
+
+  if (state.appState === APP_STATE.MONITORING) {
+    if (state.breakAlertActive) {
+      title = "[!] Take a 20s break - ErgoGuard AI";
+      dotColor = "#C25A24";
+    } else if (state.driftAlertActive) {
+      title = "[!] Sit upright - ErgoGuard AI";
+      dotColor = "#C25A24";
+    } else if (state.currentPostureTone === "ok") {
+      title = "ErgoGuard AI";
+      dotColor = "#1B5E3A";
+    } else {
+      title = "ErgoGuard AI";
+      dotColor = "#5E6460";
+    }
+  }
+
+  document.title = title;
+  if (dom.dynamicFavicon) {
+    dom.dynamicFavicon.setAttribute("href", buildDotFavicon(dotColor));
+  }
+}
+
+// ============================================================================
+// Document Picture-in-Picture (Mini View)
+// ============================================================================
+function copyStylesToPip(pipDoc) {
+  const headLinks = document.querySelectorAll('link[rel="stylesheet"]');
+  headLinks.forEach(function (linkEl) {
+    const clone = pipDoc.createElement("link");
+    clone.rel = "stylesheet";
+    clone.href = linkEl.href;
+    pipDoc.head.appendChild(clone);
+  });
+}
+
+function syncPipThemeAndMotion() {
+  if (
+    state.pipWindow &&
+    !state.pipWindow.closed &&
+    state.pipWindow.document &&
+    state.pipWindow.document.documentElement
+  ) {
+    state.pipWindow.document.documentElement.setAttribute("data-theme", state.theme);
+    state.pipWindow.document.documentElement.setAttribute(
+      "data-reduce-motion",
+      String(state.reduceMotion)
+    );
+  }
+}
+
+async function toggleMiniView() {
+  if (state.appState !== APP_STATE.MONITORING) {
+    return;
+  }
+  if (!isPipSupported()) {
+    showControlHint(
+      "Mini view unavailable in this browser. Desktop notifications and tab alerts remain active.",
+      false
+    );
+    return;
+  }
+  if (state.pipWindow && !state.pipWindow.closed) {
+    closeMiniView();
+    return;
+  }
+
+  try {
+    const pipWin = await window.documentPictureInPicture.requestWindow({
+      width: 268,
+      height: 156
+    });
+
+    const pipDoc = pipWin.document;
+    pipDoc.title = "ErgoGuard AI - Mini view";
+    copyStylesToPip(pipDoc);
+    if (pipDoc.documentElement) {
+      pipDoc.documentElement.setAttribute("data-theme", state.theme);
+      pipDoc.documentElement.setAttribute("data-reduce-motion", String(state.reduceMotion));
+    }
+    pipDoc.body.className = "pip-body";
+
+    const shell = pipDoc.createElement("div");
+    shell.className = "pip-shell";
+
+    const mainRow = pipDoc.createElement("div");
+    mainRow.className = "pip-main";
+
+    const bezel = pipDoc.createElement("div");
+    bezel.className = "pip-bezel";
+    const figurePre = pipDoc.createElement("pre");
+    figurePre.className = "pip-figure";
+    figurePre.setAttribute("aria-hidden", "true");
+    bezel.appendChild(figurePre);
+
+    const infoCol = pipDoc.createElement("div");
+    infoCol.className = "pip-info";
+
+    const titleRow = pipDoc.createElement("div");
+    titleRow.className = "pip-title-row";
+
+    const postureEl = pipDoc.createElement("div");
+    postureEl.className = "pip-posture";
+    postureEl.textContent = state.currentPostureLabel;
+
+    const alertTag = pipDoc.createElement("span");
+    alertTag.className = "pip-alert-tag";
+    alertTag.textContent = "ALERT \u00B7 10S";
+    alertTag.hidden = true;
+
+    titleRow.appendChild(postureEl);
+    titleRow.appendChild(alertTag);
+
+    const cueEl = pipDoc.createElement("p");
+    cueEl.className = "pip-cue";
+    cueEl.textContent = state.currentShortCue;
+    cueEl.hidden = true;
+
+    const driftRow = pipDoc.createElement("div");
+    driftRow.className = "pip-drift-row";
+    const driftLabel = pipDoc.createElement("span");
+    driftLabel.textContent = "Drift";
+    const driftValue = pipDoc.createElement("span");
+    driftValue.className = "mono-data";
+    driftValue.textContent = "00s / 10s";
+    driftRow.appendChild(driftLabel);
+    driftRow.appendChild(driftValue);
+
+    const driftTrack = pipDoc.createElement("div");
+    driftTrack.className = "pip-drift-track";
+    const driftFill = pipDoc.createElement("div");
+    driftFill.className = "pip-drift-fill";
+    driftTrack.appendChild(driftFill);
+
+    infoCol.appendChild(titleRow);
+    infoCol.appendChild(cueEl);
+    infoCol.appendChild(driftRow);
+    infoCol.appendChild(driftTrack);
+
+    mainRow.appendChild(bezel);
+    mainRow.appendChild(infoCol);
+
+    const controlsRow = pipDoc.createElement("div");
+    controlsRow.className = "pip-controls";
+
+    const muteBtn = pipDoc.createElement("button");
+    muteBtn.type = "button";
+    muteBtn.className = "pip-btn";
+    muteBtn.textContent = state.soundEnabled ? "Mute" : "Unmute";
+    muteBtn.addEventListener("click", function () {
+      toggleSoundAlerts();
+    });
+
+    const returnBtn = pipDoc.createElement("button");
+    returnBtn.type = "button";
+    returnBtn.className = "pip-btn";
+    returnBtn.textContent = "Return to tab";
+    returnBtn.addEventListener("click", function () {
+      window.focus();
+      closeMiniView();
+    });
+
+    controlsRow.appendChild(muteBtn);
+    controlsRow.appendChild(returnBtn);
+
+    shell.appendChild(mainRow);
+    shell.appendChild(controlsRow);
+    pipDoc.body.appendChild(shell);
+
+    state.pipWindow = pipWin;
+    state.pipRefs = {
+      shell: shell,
+      figurePre: figurePre,
+      postureEl: postureEl,
+      alertTag: alertTag,
+      cueEl: cueEl,
+      driftValue: driftValue,
+      driftFill: driftFill,
+      muteBtn: muteBtn
+    };
+
+    setButtonLabel(dom.pipToggleBtn, "Close mini view");
+    blockCompanion.setSecondaryEl(figurePre);
+    syncMiniView();
+
+    pipWin.addEventListener("pagehide", cleanupMiniViewRefs);
+  } catch (err) {
+    showControlHint("Could not open Mini view. Desktop notifications and tab alerts remain active.", false);
+  }
+}
+
+function cleanupMiniViewRefs() {
+  blockCompanion.setSecondaryEl(null);
+  state.pipWindow = null;
+  state.pipRefs = null;
+  if (dom.pipToggleBtn) {
+    setButtonLabel(dom.pipToggleBtn, "Mini view");
+  }
+}
+
+function closeMiniView() {
+  const win = state.pipWindow;
+  cleanupMiniViewRefs();
+  if (win && !win.closed) {
+    try {
+      win.close();
+    } catch (e) {
+      // Ignore close errors
+    }
+  }
+}
+
+function syncMiniView() {
+  if (!state.pipRefs) {
+    return;
+  }
+
+  const refs = state.pipRefs;
+  refs.postureEl.textContent = state.currentPostureLabel;
+  refs.postureEl.className = "pip-posture state-" + state.currentPostureTone;
+
+  const targetSec = CONFIG.DRIFT_ALERT_SECONDS;
+  const currentSec = Math.min(targetSec, Math.floor(state.driftElapsedMs / 1000));
+  const pct = Math.min(100, (state.driftElapsedMs / (targetSec * 1000)) * 100);
+  refs.driftValue.textContent =
+    String(currentSec).padStart(2, "0") + "s / " + String(targetSec).padStart(2, "0") + "s";
+  refs.driftFill.style.width = pct.toFixed(1) + "%";
+
+  const isAlert = state.driftAlertActive;
+  refs.shell.classList.toggle("drift-alert-active", isAlert);
+  refs.alertTag.hidden = !isAlert;
+  refs.cueEl.hidden = !isAlert;
+  refs.cueEl.textContent = state.currentShortCue;
+  refs.muteBtn.textContent = state.soundEnabled ? "Mute" : "Unmute";
+}
+
+// ============================================================================
+// Background-Tab Resilience (visibilitychange rAF <-> setInterval fallback)
+// ============================================================================
+function startBackgroundLoop(token) {
+  stopBackgroundLoop();
+  if (
+    token !== state.sessionToken ||
+    state.appState !== APP_STATE.MONITORING ||
+    state.isPaused ||
+    !state.webcam
+  ) {
+    return;
+  }
+
+  state.bgIntervalId = window.setInterval(function () {
+    if (
+      token !== state.sessionToken ||
+      state.appState !== APP_STATE.MONITORING ||
+      state.isPaused ||
+      !state.webcam ||
+      state.bgBusy
+    ) {
+      return;
+    }
+
+    const now = performance.now();
+    const deltaMs = state.lastFrameTimestamp ? Math.min(now - state.lastFrameTimestamp, 1200) : 800;
+    state.lastFrameTimestamp = now;
+
+    state.bgBusy = true;
+    state.webcam.update();
+    processLiveFrame(deltaMs, token)
+      .catch(function () {})
+      .finally(function () {
+        state.bgBusy = false;
+      });
+  }, 800);
+}
+
+function stopBackgroundLoop() {
+  if (state.bgIntervalId !== null) {
+    window.clearInterval(state.bgIntervalId);
+    state.bgIntervalId = null;
+  }
+  state.bgBusy = false;
+}
+
+function handleVisibilityChange() {
+  const token = state.sessionToken;
+  if (state.appState !== APP_STATE.MONITORING || state.isPaused || !state.webcam) {
+    stopBackgroundLoop();
+    return;
+  }
+
+  if (document.hidden) {
+    if (state.rafId) {
+      window.cancelAnimationFrame(state.rafId);
+      state.rafId = null;
+    }
+    state.lastFrameTimestamp = performance.now();
+    startBackgroundLoop(token);
+  } else {
+    stopBackgroundLoop();
+    state.lastFrameTimestamp = performance.now();
+    if (!state.rafId) {
+      state.rafId = window.requestAnimationFrame(function (ts) {
+        webcamLoop(ts, token);
+      });
+    }
+  }
+}
+
+// ============================================================================
+// Session Upright Summary (Quiet Single-Line Metric)
+// ============================================================================
+function resetSessionSummary() {
+  state.sessionActiveMs = 0;
+  state.sessionUprightMs = 0;
+  state.uprightStreakMs = 0;
+  renderSessionSummary();
+}
+
+function updateSessionSummary(bestPrediction, isUncertain, deltaMs) {
+  if (state.appState !== APP_STATE.MONITORING || state.isPaused || isUncertain) {
+    return;
+  }
+
+  const meta = resolvePostureMeta(bestPrediction.className);
+  state.sessionActiveMs += deltaMs;
+  if (!meta.isDrift) {
+    state.sessionUprightMs += deltaMs;
+    state.uprightStreakMs += deltaMs;
+  } else {
+    state.uprightStreakMs = 0;
+  }
+  renderSessionSummary();
+}
+
+function renderSessionSummary() {
+  if (!dom.sessionUprightPct || !dom.sessionStreakValue) {
+    return;
+  }
+  const pct =
+    state.sessionActiveMs > 0
+      ? Math.round((state.sessionUprightMs / state.sessionActiveMs) * 100)
+      : 0;
+  const totalSec = Math.floor(state.uprightStreakMs / 1000);
+  const mins = Math.floor(totalSec / 60);
+  const secs = totalSec % 60;
+
+  dom.sessionUprightPct.textContent = pct + "%";
+  dom.sessionStreakValue.textContent =
+    String(mins).padStart(2, "0") + ":" + String(secs).padStart(2, "0");
+}
+
+// ============================================================================
+// FSM Transitions: IDLE -> CALIBRATING -> MONITORING / ERROR
+// ============================================================================
+async function beginCalibration() {
+  if (state.appState === APP_STATE.CALIBRATING) {
+    return;
+  }
+
+  unlockAudioContext();
+  const token = ++state.sessionToken;
+
+  state.appState = APP_STATE.CALIBRATING;
+  state.isPaused = false;
+  state.webcamReady = false;
+  state.calibration = null;
+  cancelCalibrationCapture();
+  state.stabilityHistory = [];
+  state.isHoldingStill = false;
+  state.keypointsReady = false;
+  state.smoothingBuffer = [];
+  resetDriftState();
+  resetBreakTimer();
+  updateTelemetryRibbon(null, null);
+
+  syncScreenVisibility();
+  updateReadinessUI(false, false, false);
+  updateCalibrationControlsUI();
+  blockCompanion.showCalibrating();
+
+  dom.cameraLoading.hidden = false;
+  dom.cameraLoading.textContent = "Loading pose model and requesting camera access...";
+
+  try {
+    await ensureModelLoaded();
+    if (token !== state.sessionToken) {
+      return;
+    }
+
+    const width = 480;
+    const height = 360;
+    const webcam = new tmPose.Webcam(width, height, false);
+
+    try {
+      await webcam.setup();
+      await webcam.play();
+    } catch (camErr) {
+      stopWebcamInstance(webcam);
+      throw buildCameraError(camErr);
+    }
+
+    if (token !== state.sessionToken) {
+      stopWebcamInstance(webcam);
+      return;
+    }
+
+    state.webcam = webcam;
+    state.webcamReady = true;
+    dom.webcamCanvas.width = width;
+    dom.webcamCanvas.height = height;
+
+    if (!state.frameBufferCanvas) {
+      state.frameBufferCanvas = document.createElement("canvas");
+    }
+    state.frameBufferCanvas.width = width;
+    state.frameBufferCanvas.height = height;
+
+    dom.cameraLoading.hidden = true;
+    state.lastFrameTimestamp = performance.now();
+    state.rafId = window.requestAnimationFrame(function (ts) {
+      webcamLoop(ts, token);
+    });
+  } catch (err) {
+    if (token !== state.sessionToken) {
+      return;
+    }
+    enterErrorState(
+      err.title || "Unable to start calibration.",
+      err.detail || err.message || "Allow camera access in your browser settings and select Try Again."
+    );
+  }
+}
+
+function cancelCalibrationCapture() {
+  if (state.calibrationCountdownTimerId !== null) {
+    window.clearInterval(state.calibrationCountdownTimerId);
+    state.calibrationCountdownTimerId = null;
+  }
+  state.calibrationPhase = "idle";
+  state.calibrationCountdownSec = 0;
+  state.isCapturingBaseline = false;
+  state.calibrationSamples = [];
+  if (dom.calibrationBarFill) {
+    dom.calibrationBarFill.style.width = "0%";
+  }
+  updateCalibrationControlsUI();
+}
+
+function startBaselineCapture() {
+  if (
+    state.appState !== APP_STATE.CALIBRATING ||
+    !state.webcamReady ||
+    !state.keypointsReady ||
+    state.calibrationPhase !== "idle"
+  ) {
+    return;
+  }
+
+  const token = state.sessionToken;
+  state.calibrationPhase = "countdown";
+  state.calibrationCountdownSec = CALIBRATION_COUNTDOWN_SECONDS;
+  state.isCapturingBaseline = false;
+  state.calibrationSamples = [];
+  updateCalibrationControlsUI();
+
+  state.calibrationCountdownTimerId = window.setInterval(function () {
+    if (token !== state.sessionToken || state.appState !== APP_STATE.CALIBRATING) {
+      cancelCalibrationCapture();
+      return;
+    }
+
+    state.calibrationCountdownSec -= 1;
+    if (state.calibrationCountdownSec <= 0) {
+      window.clearInterval(state.calibrationCountdownTimerId);
+      state.calibrationCountdownTimerId = null;
+      state.calibrationPhase = "capturing";
+      state.isCapturingBaseline = true;
+      state.calibrationSamples = [];
+    }
+    updateCalibrationControlsUI();
+  }, 1000);
+}
+
+function enterMonitoring() {
+  if (state.appState !== APP_STATE.CALIBRATING || !state.calibration) {
+    return;
+  }
+
+  state.appState = APP_STATE.MONITORING;
+  state.isPaused = false;
+  state.isCapturingBaseline = false;
+  state.calibrationSamples = [];
+  state.smoothingBuffer = [];
+  resetDriftState();
+  state.lastFrameTimestamp = performance.now();
+
+  // Derive camera angle badge from calibrated shoulder-to-eye ratio
+  const widthToEyeRatio =
+    state.calibration.baseShoulderWidth / Math.max(state.calibration.baseEyeDist, 1);
+  const angleLabel = widthToEyeRatio < 2.65 ? "45\u00B0 angle" : "Front angle";
+  dom.calibratedAngleBadge.textContent = "\u2713 Calibrated: " + angleLabel;
+
+  dom.postureReadout.textContent = "Uncertain";
+  dom.postureReadout.className = "posture-readout state-muted";
+  dom.postureStatusBadge.textContent = "Low Confidence";
+  dom.postureStatusBadge.className = "posture-badge badge-muted";
+  dom.postureAction.textContent =
+    "Center your upper body in the frame and check your lighting.";
+  dom.confidenceLabel.textContent = "0% Confidence";
+  dom.confidenceFill.style.width = "0%";
+  dom.confidenceFill.className = "gauge-fill fill-muted";
+  dom.confidenceMarker.style.left = "0%";
+  dom.confidenceMarker.className = "gauge-marker";
+  dom.confidenceProgressbar.setAttribute("aria-valuenow", "0");
+
+  syncScreenVisibility();
+  blockCompanion.setState("Uncertain");
+  updateTabPresence();
+
+  if (!state.breakRunning) {
+    startBreakTimer();
+  }
+  if (document.hidden) {
+    handleVisibilityChange();
+  }
+}
+
+function enterRecalibration() {
+  if (state.appState !== APP_STATE.MONITORING || !state.webcamReady) {
+    return;
+  }
+
+  stopBackgroundLoop();
+  state.appState = APP_STATE.CALIBRATING;
+  state.isPaused = false;
+  state.calibration = null;
+  cancelCalibrationCapture();
+  state.stabilityHistory = [];
+  state.isHoldingStill = false;
+  state.keypointsReady = false;
+  state.smoothingBuffer = [];
+  resetDriftState();
+  pauseBreakTimer();
+
+  syncScreenVisibility();
+  updateReadinessUI(false, false, false);
+  updateCalibrationControlsUI();
+  blockCompanion.showCalibrating();
+  updateTabPresence();
+}
+
+function enterErrorState(title, detail) {
+  state.sessionToken += 1;
+  cancelLoop();
+  closeMiniView();
+  cleanupWebcam();
+  pauseBreakTimer();
+
+  state.appState = APP_STATE.ERROR;
+  state.isPaused = false;
+  state.webcamReady = false;
+  state.calibration = null;
+  cancelCalibrationCapture();
+  state.stabilityHistory = [];
+  state.isHoldingStill = false;
+  state.keypointsReady = false;
+  state.smoothingBuffer = [];
+  resetDriftState();
+  updateTelemetryRibbon(null, null);
+  updateGeoDebugReadout(null, null);
+
+  dom.errorTitle.textContent = title;
+  dom.errorDetail.textContent = detail;
+  blockCompanion.pauseAll();
+  syncScreenVisibility();
+  updateTabPresence();
+}
+
+function stopSessionToIdle() {
+  state.sessionToken += 1;
+  cancelLoop();
+  closeMiniView();
+  cleanupWebcam();
+
+  state.appState = APP_STATE.IDLE;
+  state.isPaused = false;
+  state.webcamReady = false;
+  state.calibration = null;
+  cancelCalibrationCapture();
+  state.stabilityHistory = [];
+  state.isHoldingStill = false;
+  state.keypointsReady = false;
+  state.smoothingBuffer = [];
+  state.lastFrameTimestamp = null;
+
+  resetDriftState();
+  resetBreakTimer();
+  resetSessionSummary();
+  updateTelemetryRibbon(null, null);
+  updateGeoDebugReadout(null, null);
+  clearCanvas();
+
+  blockCompanion.showLanding();
+  syncScreenVisibility();
+  updateTabPresence();
+}
+
+function cancelLoop() {
+  stopBackgroundLoop();
+  if (state.rafId) {
+    window.cancelAnimationFrame(state.rafId);
+    state.rafId = null;
+  }
+}
+
+function stopWebcamInstance(webcamInstance) {
+  if (!webcamInstance) {
+    return;
+  }
+  try {
+    if (webcamInstance.webcam && webcamInstance.webcam.srcObject) {
+      const tracks = webcamInstance.webcam.srcObject.getTracks();
+      for (let i = 0; i < tracks.length; i++) {
+        tracks[i].stop();
+      }
+      webcamInstance.webcam.srcObject = null;
+    }
+  } catch (e) {
+    // Ignore track teardown errors if stream was never initialized
+  }
+  try {
+    webcamInstance.stop();
+  } catch (e) {
+    // Ignore tmPose cleanup errors
+  }
+}
+
+function cleanupWebcam() {
+  if (state.webcam) {
+    stopWebcamInstance(state.webcam);
+    state.webcam = null;
+  }
+}
+
+function clearCanvas() {
+  const ctx = dom.webcamCanvas && dom.webcamCanvas.getContext("2d");
+  if (ctx) {
+    ctx.clearRect(0, 0, dom.webcamCanvas.width, dom.webcamCanvas.height);
+  }
+}
+
+function buildCameraError(camErr) {
+  const errName = camErr && camErr.name ? camErr.name : "";
+  if (errName === "NotAllowedError" || errName === "PermissionDeniedError") {
+    return {
+      title: "Camera access is blocked.",
+      detail:
+        "Open site permissions in your browser address bar, set Camera to Allow for this page, and select Try Again."
+    };
+  }
+  if (errName === "NotFoundError" || errName === "DevicesNotFoundError") {
+    return {
+      title: "No camera detected.",
+      detail:
+        "Connect a webcam or enable your built-in laptop camera in system settings, then select Try Again."
+    };
+  }
+  if (errName === "NotReadableError" || errName === "TrackStartError") {
+    return {
+      title: "Camera is currently in use.",
+      detail:
+        "Close other video apps or browser tabs that are using your webcam, then select Try Again."
+    };
+  }
+  return {
+    title: "Camera could not be started.",
+    detail:
+      "Allow camera access in your browser address bar settings (HTTPS or localhost is required for browser camera access), then select Try Again."
+  };
+}
+
+// ============================================================================
+// PoseNet Keypoint Extraction & Mandatory 10-Frame Calibration Gate
+// ============================================================================
+const FACE_KEYPOINT_MIN_SCORE = 0.35;
+const SHOULDER_KEYPOINT_MIN_SCORE = 0.25;
+
+function inspectKeypointReadiness(pose) {
+  if (!pose || !Array.isArray(pose.keypoints)) {
+    return { faceReady: false, shouldersReady: false };
+  }
+
+  const scores = {};
+  for (let i = 0; i < pose.keypoints.length; i++) {
+    const kp = pose.keypoints[i];
+    if (kp && typeof kp.score === "number") {
+      scores[kp.part] = kp.score;
+    }
+  }
+
+  return {
+    faceReady: Boolean(
+      scores.nose >= CALIBRATION_FACE_MIN_SCORE &&
+        scores.leftEye >= CALIBRATION_FACE_MIN_SCORE &&
+        scores.rightEye >= CALIBRATION_FACE_MIN_SCORE
+    ),
+    shouldersReady: Boolean(
+      scores.leftShoulder >= CALIBRATION_SHOULDER_MIN_SCORE &&
+        scores.rightShoulder >= CALIBRATION_SHOULDER_MIN_SCORE
+    )
+  };
+}
+
+function extractPoseMetrics(pose) {
   if (!pose || !Array.isArray(pose.keypoints)) {
     return null;
   }
@@ -906,8 +2167,8 @@ function extractPoseMetrics(pose, minScore) {
   const kpMap = {};
   for (let i = 0; i < pose.keypoints.length; i++) {
     const kp = pose.keypoints[i];
-    if (kp && kp.score >= minScore) {
-      kpMap[kp.part] = kp.position;
+    if (kp && kp.position && typeof kp.score === "number") {
+      kpMap[kp.part] = kp;
     }
   }
 
@@ -917,30 +2178,36 @@ function extractPoseMetrics(pose, minScore) {
   const leftShoulder = kpMap.leftShoulder;
   const rightShoulder = kpMap.rightShoulder;
 
-  // Require nose, both eyes, and both shoulders with score >= 0.4
-  if (!nose || !leftEye || !rightEye || !leftShoulder || !rightShoulder) {
+  // Require face keypoints >= 0.35 and shoulder keypoints >= 0.25 (shoulders sit near bottom edge of frame)
+  if (
+    !nose || nose.score < FACE_KEYPOINT_MIN_SCORE ||
+    !leftEye || leftEye.score < FACE_KEYPOINT_MIN_SCORE ||
+    !rightEye || rightEye.score < FACE_KEYPOINT_MIN_SCORE ||
+    !leftShoulder || leftShoulder.score < SHOULDER_KEYPOINT_MIN_SCORE ||
+    !rightShoulder || rightShoulder.score < SHOULDER_KEYPOINT_MIN_SCORE
+  ) {
     return null;
   }
 
-  const eyeDist = Math.hypot(leftEye.x - rightEye.x, leftEye.y - rightEye.y);
-  const shoulderWidth = Math.hypot(
-    leftShoulder.x - rightShoulder.x,
-    leftShoulder.y - rightShoulder.y
+  const eyeDist = Math.hypot(
+    leftEye.position.x - rightEye.position.x,
+    leftEye.position.y - rightEye.position.y
   );
-  const shoulderMidX = (leftShoulder.x + rightShoulder.x) / 2;
-  const shoulderMidY = (leftShoulder.y + rightShoulder.y) / 2;
-  const neckH = Math.max(shoulderMidY - nose.y, 1);
+  const shoulderWidth = Math.hypot(
+    leftShoulder.position.x - rightShoulder.position.x,
+    leftShoulder.position.y - rightShoulder.position.y
+  );
+  const shoulderMidX = (leftShoulder.position.x + rightShoulder.position.x) / 2;
+  const shoulderMidY = (leftShoulder.position.y + rightShoulder.position.y) / 2;
+  const neckH = Math.max(shoulderMidY - nose.position.y, 1);
   const neckRatio = neckH / Math.max(eyeDist, 1);
   const shoulderTiltRatio =
-    Math.abs(leftShoulder.y - rightShoulder.y) / Math.max(shoulderWidth, 1);
-  const headShiftX = Math.abs(nose.x - shoulderMidX);
+    Math.abs(leftShoulder.position.y - rightShoulder.position.y) / Math.max(shoulderWidth, 1);
+  const headShiftX = Math.abs(nose.position.x - shoulderMidX);
 
   return {
-    nose: nose,
-    leftEye: leftEye,
-    rightEye: rightEye,
-    leftShoulder: leftShoulder,
-    rightShoulder: rightShoulder,
+    noseX: nose.position.x,
+    noseY: nose.position.y,
     eyeDist: eyeDist,
     shoulderWidth: shoulderWidth,
     shoulderMidX: shoulderMidX,
@@ -952,93 +2219,134 @@ function extractPoseMetrics(pose, minScore) {
   };
 }
 
-function collectCalibrationSample(pose) {
-  if (!state.isCalibrating) {
+function updateReadinessUI(faceReady, shouldersReady, holdingStill) {
+  dom.readyFaceBadge.classList.toggle("is-ready", Boolean(faceReady));
+  dom.readyShouldersBadge.classList.toggle("is-ready", Boolean(shouldersReady));
+  if (dom.readyStillBadge) {
+    dom.readyStillBadge.classList.toggle("is-ready", Boolean(holdingStill));
+  }
+}
+
+function evaluateStability(metrics) {
+  if (!metrics) {
+    state.stabilityHistory = [];
+    return false;
+  }
+
+  state.stabilityHistory.push({
+    noseX: metrics.noseX,
+    noseY: metrics.noseY,
+    shoulderMidX: metrics.shoulderMidX,
+    shoulderMidY: metrics.shoulderMidY
+  });
+  if (state.stabilityHistory.length > STABILITY_WINDOW) {
+    state.stabilityHistory.shift();
+  }
+
+  if (state.stabilityHistory.length < STABILITY_WINDOW) {
+    return false;
+  }
+
+  const first = state.stabilityHistory[0];
+  let maxDelta = 0;
+  for (let i = 1; i < state.stabilityHistory.length; i++) {
+    const cur = state.stabilityHistory[i];
+    const noseMove = Math.hypot(cur.noseX - first.noseX, cur.noseY - first.noseY);
+    const shoulderMove = Math.hypot(
+      cur.shoulderMidX - first.shoulderMidX,
+      cur.shoulderMidY - first.shoulderMidY
+    );
+    maxDelta = Math.max(maxDelta, noseMove, shoulderMove);
+  }
+  return maxDelta <= STABILITY_MAX_DELTA;
+}
+
+function computeTrimmedMean(values) {
+  const sorted = values.slice().sort(function (a, b) {
+    return a - b;
+  });
+  const n = sorted.length;
+  if (n === 0) {
+    return 0;
+  }
+  const trimCount = Math.floor(n * 0.2);
+  const start = trimCount;
+  const end = Math.max(start + 1, n - trimCount);
+  let sum = 0;
+  for (let i = start; i < end; i++) {
+    sum += sorted[i];
+  }
+  return sum / (end - start);
+}
+
+function updateCalibrationControlsUI(waitingForPose) {
+  if (state.calibrationPhase === "countdown") {
+    dom.captureBaselineBtn.disabled = true;
+    dom.captureBaselineBtn.textContent = "Hold still...";
+    dom.calibrationProgressBlock.hidden = false;
+    dom.calibrationProgress.textContent =
+      "Sit tall, hands off mouse... " + Math.max(1, state.calibrationCountdownSec);
+    dom.calibrationBarFill.style.width = "0%";
+  } else if (state.calibrationPhase === "capturing") {
+    const count = state.calibrationSamples.length;
+    const pct = Math.min(100, Math.round((count / CALIBRATION_TARGET_FRAMES) * 100));
+    dom.captureBaselineBtn.disabled = true;
+    dom.captureBaselineBtn.textContent = "Capturing...";
+    dom.calibrationProgressBlock.hidden = false;
+    dom.calibrationProgress.textContent = waitingForPose
+      ? "Waiting for clear view... " + count + "/" + CALIBRATION_TARGET_FRAMES
+      : "Capturing baseline... " + count + "/" + CALIBRATION_TARGET_FRAMES;
+    dom.calibrationBarFill.style.width = pct + "%";
+  } else {
+    dom.captureBaselineBtn.disabled = !state.webcamReady || !state.keypointsReady;
+    dom.captureBaselineBtn.textContent = "Capture upright baseline";
+    dom.calibrationProgressBlock.hidden = true;
+    dom.calibrationBarFill.style.width = "0%";
+  }
+}
+
+function processCalibrationFrame(pose) {
+  const readiness = inspectKeypointReadiness(pose);
+  state.keypointsReady = readiness.faceReady && readiness.shouldersReady;
+
+  const metrics = extractPoseMetrics(pose);
+  state.isHoldingStill = state.keypointsReady && evaluateStability(metrics);
+  updateReadinessUI(readiness.faceReady, readiness.shouldersReady, state.isHoldingStill);
+  updateTelemetryRibbon(metrics, null);
+
+  if (state.calibrationPhase !== "capturing") {
+    updateCalibrationControlsUI(false);
     return;
   }
 
-  const metrics = extractPoseMetrics(pose, 0.4);
-  if (!metrics) {
+  // Pause briefly if keypoints drop mid-capture instead of recording corrupted frames
+  if (!metrics || !state.keypointsReady) {
+    updateCalibrationControlsUI(true);
     return;
   }
 
   state.calibrationSamples.push(metrics);
-  updateCalibrationUI();
+  updateCalibrationControlsUI(false);
 
   if (state.calibrationSamples.length >= CALIBRATION_TARGET_FRAMES) {
     const samples = state.calibrationSamples;
-    const n = samples.length;
-
-    let sumEyeDist = 0;
-    let sumNeckRatio = 0;
-    let sumShoulderTiltRatio = 0;
-    let sumShoulderMidY = 0;
-
-    for (let i = 0; i < n; i++) {
-      const s = samples[i];
-      sumEyeDist += s.eyeDist;
-      sumNeckRatio += s.neckRatio;
-      sumShoulderTiltRatio += s.shoulderTiltRatio;
-      sumShoulderMidY += s.shoulderMidY;
-    }
-
     state.calibration = {
-      baseEyeDist: sumEyeDist / n,
-      baseNeckRatio: sumNeckRatio / n,
-      baseShoulderTiltRatio: sumShoulderTiltRatio / n,
-      baseShoulderMidY: sumShoulderMidY / n
+      baseEyeDist: computeTrimmedMean(samples.map(function (s) { return s.eyeDist; })),
+      baseNeckRatio: computeTrimmedMean(samples.map(function (s) { return s.neckRatio; })),
+      baseShoulderTiltRatio: computeTrimmedMean(samples.map(function (s) { return s.shoulderTiltRatio; })),
+      baseShoulderMidY: computeTrimmedMean(samples.map(function (s) { return s.shoulderMidY; })),
+      baseShoulderWidth: computeTrimmedMean(samples.map(function (s) { return s.shoulderWidth; }))
     };
 
-    state.isCalibrating = false;
+    // Clear smoothing history and drift before handoff into MONITORING
+    state.calibrationPhase = "idle";
+    state.isCapturingBaseline = false;
     state.calibrationSamples = [];
-    updateCalibrationUI();
+    state.smoothingBuffer = [];
+    resetDriftState();
+
+    enterMonitoring();
   }
-}
-
-function updateGeoDebugReadout(pose, calibration) {
-  if (!dom.geoDebugReadout) {
-    return;
-  }
-
-  if (!state.isRunning) {
-    dom.geoDebugReadout.textContent =
-      "Live geometry: camera inactive (faceScale: n/a | neckCollapse: n/a | shoulderTiltRatio: n/a)";
-    return;
-  }
-
-  const metrics = extractPoseMetrics(pose, 0.4);
-  if (!metrics) {
-    dom.geoDebugReadout.textContent =
-      "Live geometry: waiting for nose, eyes, and shoulders (score >= 0.4)";
-    return;
-  }
-
-  if (!calibration) {
-    dom.geoDebugReadout.textContent =
-      "Live geometry (uncalibrated): faceScale: n/a | neckCollapse: n/a | shoulderTiltRatio: " +
-      metrics.shoulderTiltRatio.toFixed(3) +
-      " | neckRatio: " +
-      metrics.neckRatio.toFixed(2);
-    return;
-  }
-
-  const faceScale = metrics.eyeDist / Math.max(calibration.baseEyeDist, 1);
-  const neckCollapse =
-    (calibration.baseNeckRatio - metrics.neckRatio) /
-    Math.max(calibration.baseNeckRatio, 0.01);
-  const tiltDelta = metrics.shoulderTiltRatio - calibration.baseShoulderTiltRatio;
-
-  dom.geoDebugReadout.textContent =
-    "Live geometry: faceScale: " +
-    faceScale.toFixed(2) +
-    " | neckCollapse: " +
-    neckCollapse.toFixed(2) +
-    " | shoulderTiltRatio: " +
-    metrics.shoulderTiltRatio.toFixed(3) +
-    " (tiltDelta: " +
-    (tiltDelta >= 0 ? "+" : "") +
-    tiltDelta.toFixed(3) +
-    ")";
 }
 
 // ============================================================================
@@ -1059,8 +2367,7 @@ function applyGeometricAssist(smoothedProbs, pose, canvasWidth, canvasHeight, ca
     return smoothedProbs;
   }
 
-  // Extract nose, leftEye, rightEye, leftShoulder, rightShoulder only if score >= 0.4
-  const metrics = extractPoseMetrics(pose, 0.4);
+  const metrics = extractPoseMetrics(pose);
   if (!metrics || !canvasWidth || !canvasHeight) {
     return smoothedProbs;
   }
@@ -1091,48 +2398,52 @@ function applyGeometricAssist(smoothedProbs, pose, canvasWidth, canvasHeight, ca
       Math.max(calibration.baseNeckRatio, 0.01);
     const tiltDelta = shoulderTiltRatio - calibration.baseShoulderTiltRatio;
 
+    let geoProbs;
     // 1. Side Lean (04_Side_Lean)
     if (shoulderTiltRatio > 0.14 || tiltDelta > 0.10) {
-      if (idxSide !== -1) {
-        dampBaseProbabilities(adjusted, 0.20);
-        adjusted[idxSide].probability += 0.65;
-      }
+      geoProbs = {
+        "01_Upright_Natural": 0.03,
+        "02_Forward_Head": 0.03,
+        "03_Slouched_Back": 0.04,
+        "04_Side_Lean": 0.90
+      };
     }
-    // 2. Hunched / Slouched (03_Slouched_Back)
-    else if (neckCollapse > 0.22) {
-      if (idxSlouch !== -1) {
-        dampBaseProbabilities(adjusted, 0.20);
-        adjusted[idxSlouch].probability += 0.65;
-        if (idxForward !== -1) {
-          adjusted[idxForward].probability = Math.max(
-            0,
-            adjusted[idxForward].probability - 0.30
-          );
-        }
-      }
+    // 2. Slouched Back (03_Slouched_Back)
+    else if (neckCollapse > 0.20) {
+      geoProbs = {
+        "01_Upright_Natural": 0.03,
+        "02_Forward_Head": 0.05,
+        "03_Slouched_Back": 0.89,
+        "04_Side_Lean": 0.03
+      };
     }
     // 3. Forward Head (02_Forward_Head)
-    else if (faceScale > 1.12 && neckCollapse <= 0.22) {
-      if (idxForward !== -1) {
-        dampBaseProbabilities(adjusted, 0.20);
-        adjusted[idxForward].probability += 0.65;
-        if (idxSlouch !== -1) {
-          adjusted[idxSlouch].probability = Math.max(
-            0,
-            adjusted[idxSlouch].probability - 0.30
-          );
-        }
-      }
+    else if (faceScale > 1.12 && neckCollapse <= 0.20) {
+      geoProbs = {
+        "01_Upright_Natural": 0.03,
+        "02_Forward_Head": 0.89,
+        "03_Slouched_Back": 0.05,
+        "04_Side_Lean": 0.03
+      };
     }
-    // 4. Upright (01_Upright_Natural)
-    else if (faceScale <= 1.10 && neckCollapse <= 0.15 && tiltDelta <= 0.08) {
-      if (idxUpright !== -1) {
-        dampBaseProbabilities(adjusted, 0.20);
-        adjusted[idxUpright].probability += 0.60;
-      }
+    // 4. Upright Natural (01_Upright_Natural) inside calibrated upright envelope
+    else {
+      geoProbs = {
+        "01_Upright_Natural": 0.92,
+        "02_Forward_Head": 0.03,
+        "03_Slouched_Back": 0.03,
+        "04_Side_Lean": 0.02
+      };
+    }
+
+    // Decisive calibrated fusion (0.85 geometric target + 0.15 smoothed TM probabilities)
+    for (let i = 0; i < adjusted.length; i++) {
+      const canonical = resolveCanonicalPostureKey(adjusted[i].className);
+      const targetGeo = typeof geoProbs[canonical] === "number" ? geoProbs[canonical] : 0.03;
+      adjusted[i].probability = 0.85 * targetGeo + 0.15 * adjusted[i].probability;
     }
   } else {
-    // Uncalibrated scale-invariant fallback for quick start and static unseen test images
+    // Uncalibrated scale-invariant fallback used by batch CSV evaluation
     const shoulderHeightRatio = shoulderMidY / canvasHeight;
     const neckHeightRatio = neckH / canvasHeight;
     const headToNeckShift = headShiftX / Math.max(neckH, 1);
@@ -1160,7 +2471,6 @@ function applyGeometricAssist(smoothedProbs, pose, canvasWidth, canvasHeight, ca
     }
   }
 
-  // Clamp non-negative and re-normalize so probabilities sum to 1.0 (100%)
   let totalProb = 0;
   for (let i = 0; i < adjusted.length; i++) {
     adjusted[i].probability = Math.max(0, adjusted[i].probability);
@@ -1176,185 +2486,79 @@ function applyGeometricAssist(smoothedProbs, pose, canvasWidth, canvasHeight, ca
   return adjusted;
 }
 
-// ============================================================================
-// Live Webcam Session Lifecycle
-// ============================================================================
-async function startSession() {
-  if (state.isRunning || state.isStarting) {
+function updateTelemetryRibbon(metrics, calibration) {
+  if (!metrics) {
+    dom.telemetryNeckRatio.textContent = "--";
+    dom.telemetryShoulderTilt.textContent = "--";
+    dom.telemetryFaceDistance.textContent = "--";
     return;
   }
 
-  unlockAudioContext();
-  hideSetupError();
-  state.isStarting = true;
-  setButtonsLoading(true);
+  const tiltDeg = Math.asin(Math.min(1, metrics.shoulderTiltRatio)) * (180 / Math.PI);
+  dom.telemetryNeckRatio.textContent = metrics.neckRatio.toFixed(2);
+  dom.telemetryShoulderTilt.textContent = tiltDeg.toFixed(1) + "\u00B0";
 
-  dom.setupScreen.hidden = true;
-  dom.workspaceScreen.hidden = false;
-  dom.cameraLoading.hidden = false;
-  dom.cameraLoading.textContent = "Loading pose model and requesting camera access...";
+  if (!calibration) {
+    dom.telemetryFaceDistance.textContent = "Calibrating";
+    return;
+  }
 
-  try {
-    await ensureModelLoaded();
-
-    const width = 480;
-    const height = 360;
-    // Capture raw unflipped stream in tmPose.Webcam and apply state.mirrorCamera on frame buffer
-    // so users can toggle horizontal mirroring live without restarting the camera stream
-    const webcam = new tmPose.Webcam(width, height, false);
-
-    try {
-      await webcam.setup();
-      await webcam.play();
-    } catch (camErr) {
-      throw buildCameraError(camErr);
-    }
-
-    state.webcam = webcam;
-    dom.webcamCanvas.width = width;
-    dom.webcamCanvas.height = height;
-
-    if (!state.frameBufferCanvas) {
-      state.frameBufferCanvas = document.createElement("canvas");
-    }
-    state.frameBufferCanvas.width = width;
-    state.frameBufferCanvas.height = height;
-
-    // Reset session buffers & drift counter
-    state.smoothingBuffer = [];
-    state.isCalibrating = false;
-    state.calibrationSamples = [];
-    state.driftElapsedMs = 0;
-    state.driftChimeTriggered = false;
-    state.lastFrameTimestamp = performance.now();
-    updateDriftUI(0);
-
-    state.isRunning = true;
-    state.isStarting = false;
-    dom.cameraLoading.hidden = true;
-    dom.topSessionBtn.disabled = false;
-    dom.topSessionBtn.textContent = "Stop session";
-    dom.landingStartBtn.disabled = false;
-    updateCalibrationUI();
-    asciiCompanion.startSession();
-
-    if (!state.breakRunning) {
-      startBreakTimer();
-    }
-
-    state.rafId = window.requestAnimationFrame(webcamLoop);
-  } catch (err) {
-    state.isStarting = false;
-    state.isRunning = false;
-    cleanupWebcam();
-    updateCalibrationUI();
-    asciiCompanion.stopSession();
-
-    dom.workspaceScreen.hidden = true;
-    dom.setupScreen.hidden = false;
-    setButtonsLoading(false);
-    dom.topSessionBtn.textContent = "Start posture check";
-
-    showSetupError(
-      err.title || "Unable to start posture check.",
-      err.detail || err.message || "Check camera permissions in your browser settings and try again."
-    );
+  const faceScale = metrics.eyeDist / Math.max(calibration.baseEyeDist, 1);
+  if (faceScale > 1.12) {
+    dom.telemetryFaceDistance.textContent = "Close";
+  } else if (faceScale < 0.88) {
+    dom.telemetryFaceDistance.textContent = "Far";
+  } else {
+    dom.telemetryFaceDistance.textContent = "Normal";
   }
 }
 
-function buildCameraError(camErr) {
-  const errName = camErr && camErr.name ? camErr.name : "";
-  if (errName === "NotAllowedError" || errName === "PermissionDeniedError") {
-    return {
-      title: "Camera access is blocked.",
-      detail:
-        "Open site permissions in your browser address bar, set Camera to Allow for this page, and reload or press Start posture check again."
-    };
-  }
-  if (errName === "NotFoundError" || errName === "DevicesNotFoundError") {
-    return {
-      title: "No camera detected.",
-      detail:
-        "Connect a webcam or enable your built-in laptop camera in system settings, then press Start posture check again."
-    };
-  }
-  if (errName === "NotReadableError" || errName === "TrackStartError") {
-    return {
-      title: "Camera is currently in use.",
-      detail:
-        "Close other video apps or browser tabs that are using your webcam, then press Start posture check again."
-    };
-  }
-  return {
-    title: "Camera could not be started.",
-    detail:
-      "Allow camera access in your browser address bar settings (HTTPS or localhost is required for browser camera access), then press Start posture check again."
-  };
-}
-
-function stopSession() {
-  state.isRunning = false;
-  state.isStarting = false;
-  state.isCalibrating = false;
-  state.calibrationSamples = [];
-
-  if (state.rafId) {
-    window.cancelAnimationFrame(state.rafId);
-    state.rafId = null;
+function updateGeoDebugReadout(pose, calibration) {
+  if (!dom.geoDebugReadout) {
+    return;
   }
 
-  cleanupWebcam();
-  pauseBreakTimer();
-
-  state.smoothingBuffer = [];
-  state.driftElapsedMs = 0;
-  state.driftChimeTriggered = false;
-  state.lastFrameTimestamp = null;
-  updateDriftUI(0);
-  updateCalibrationUI();
-  updateGeoDebugReadout(null, null);
-  asciiCompanion.stopSession();
-
-  dom.workspaceScreen.hidden = true;
-  dom.setupScreen.hidden = false;
-  dom.topSessionBtn.disabled = false;
-  dom.topSessionBtn.textContent = "Start posture check";
-  dom.landingStartBtn.disabled = false;
-  dom.landingStartBtn.textContent = "Start posture check";
-}
-
-function cleanupWebcam() {
-  if (state.webcam) {
-    try {
-      state.webcam.stop();
-    } catch (e) {
-      // Ignore cleanup errors if stream was never opened
-    }
-    state.webcam = null;
+  if (state.appState !== APP_STATE.MONITORING) {
+    dom.geoDebugReadout.textContent =
+      "Live geometry: camera inactive (faceScale: n/a | neckCollapse: n/a | shoulderTiltRatio: n/a)";
+    return;
   }
-}
 
-function setButtonsLoading(isLoading) {
-  dom.topSessionBtn.disabled = isLoading;
-  dom.landingStartBtn.disabled = isLoading;
-  dom.landingStartBtn.textContent = isLoading ? "Starting..." : "Start posture check";
-}
+  const metrics = extractPoseMetrics(pose);
+  if (!metrics || !calibration) {
+    dom.geoDebugReadout.textContent =
+      "Live geometry: waiting for nose, eyes, and shoulders";
+    return;
+  }
 
-function showSetupError(title, detail) {
-  dom.setupErrorTitle.textContent = title;
-  dom.setupErrorDetail.textContent = detail;
-  dom.setupError.hidden = false;
-}
+  const faceScale = metrics.eyeDist / Math.max(calibration.baseEyeDist, 1);
+  const neckCollapse =
+    (calibration.baseNeckRatio - metrics.neckRatio) /
+    Math.max(calibration.baseNeckRatio, 0.01);
+  const tiltDelta = metrics.shoulderTiltRatio - calibration.baseShoulderTiltRatio;
 
-function hideSetupError() {
-  dom.setupError.hidden = true;
+  dom.geoDebugReadout.textContent =
+    "Live geometry: faceScale: " +
+    faceScale.toFixed(2) +
+    " | neckCollapse: " +
+    neckCollapse.toFixed(2) +
+    " | shoulderTiltRatio: " +
+    metrics.shoulderTiltRatio.toFixed(3) +
+    " (tiltDelta: " +
+    (tiltDelta >= 0 ? "+" : "") +
+    tiltDelta.toFixed(3) +
+    ")";
 }
 
 // ============================================================================
-// Real-Time Inference Loop, 5-Frame Smoothing, Geometric Assist & Skeleton
+// Real-Time Loop (Drives Both CALIBRATING and MONITORING Seamlessly)
 // ============================================================================
-async function webcamLoop(timestamp) {
-  if (!state.isRunning || !state.webcam) {
+async function webcamLoop(timestamp, token) {
+  if (
+    token !== state.sessionToken ||
+    !state.webcam ||
+    (state.appState !== APP_STATE.CALIBRATING && state.appState !== APP_STATE.MONITORING)
+  ) {
     return;
   }
 
@@ -1362,11 +2566,18 @@ async function webcamLoop(timestamp) {
   const deltaMs = state.lastFrameTimestamp ? Math.min(now - state.lastFrameTimestamp, 500) : 0;
   state.lastFrameTimestamp = now;
 
-  state.webcam.update();
-  await predictLiveFrame(deltaMs);
+  if (!state.isPaused) {
+    state.webcam.update();
+    await processLiveFrame(deltaMs, token);
+  }
 
-  if (state.isRunning) {
-    state.rafId = window.requestAnimationFrame(webcamLoop);
+  if (
+    token === state.sessionToken &&
+    (state.appState === APP_STATE.CALIBRATING || state.appState === APP_STATE.MONITORING)
+  ) {
+    state.rafId = window.requestAnimationFrame(function (nextTs) {
+      webcamLoop(nextTs, token);
+    });
   }
 }
 
@@ -1387,8 +2598,8 @@ function prepareInputFrame() {
   return state.frameBufferCanvas;
 }
 
-async function predictLiveFrame(deltaMs) {
-  if (!state.model || !state.webcam) {
+async function processLiveFrame(deltaMs, token) {
+  if (!state.model || !state.webcam || token !== state.sessionToken) {
     return;
   }
 
@@ -1396,24 +2607,33 @@ async function predictLiveFrame(deltaMs) {
   const canvasWidth = inputCanvas.width;
   const canvasHeight = inputCanvas.height;
 
-  // Step 1: Estimate 17-point PoseNet keypoints & posenetOutput
   const { pose, posenetOutput } = await state.model.estimatePose(inputCanvas);
 
-  // Capture upright calibration frames if user clicked Calibrate upright
-  if (state.isCalibrating) {
-    collectCalibrationSample(pose);
+  if (token !== state.sessionToken || state.isPaused) {
+    return;
   }
 
-  // Update 1-line live geometry readout inside collapsed developer drawer
+  drawPoseOverlay(inputCanvas, pose);
+
+  if (state.appState === APP_STATE.CALIBRATING) {
+    processCalibrationFrame(pose);
+    return;
+  }
+
+  if (state.appState !== APP_STATE.MONITORING) {
+    return;
+  }
+
+  const liveMetrics = extractPoseMetrics(pose);
+  updateTelemetryRibbon(liveMetrics, state.calibration);
   updateGeoDebugReadout(pose, state.calibration);
 
-  // Step 2: Classify posture probabilities via Teachable Machine head
   const rawPredictions = await state.model.predict(posenetOutput);
+  if (token !== state.sessionToken || state.appState !== APP_STATE.MONITORING || state.isPaused) {
+    return;
+  }
 
-  // Step 3: Apply 5-frame moving average smoothing
   const smoothedPredictions = getSmoothedPredictions(rawPredictions);
-
-  // Step 4: Apply hybrid PoseNet biomechanical tie-breaker and multi-angle resolver
   const finalPredictions = applyGeometricAssist(
     smoothedPredictions,
     pose,
@@ -1422,7 +2642,6 @@ async function predictLiveFrame(deltaMs) {
     state.calibration
   );
 
-  // Step 5: Find top predicted class after re-normalization
   let bestPrediction = finalPredictions[0] || { className: "Unknown", probability: 0 };
   for (let i = 1; i < finalPredictions.length; i++) {
     if (finalPredictions[i].probability > bestPrediction.probability) {
@@ -1432,21 +2651,18 @@ async function predictLiveFrame(deltaMs) {
 
   const hasVisibleKeypoints = Boolean(
     pose &&
-    Array.isArray(pose.keypoints) &&
-    pose.keypoints.some(function (kp) {
-      return kp.score >= 0.25;
-    })
+      Array.isArray(pose.keypoints) &&
+      pose.keypoints.some(function (kp) {
+        return kp.score >= 0.25;
+      })
   );
 
-  // Step 6: Draw video frame and skeleton overlay
-  drawPoseOverlay(inputCanvas, pose);
-
-  // Step 7: Apply 0.75 confidence gate & update UI + Drift Counter
-  const isLowConfidence =
+  const isUncertain =
     !hasVisibleKeypoints || bestPrediction.probability < CONFIG.CONFIDENCE_THRESHOLD;
 
-  updateCoachingUI(bestPrediction, finalPredictions, isLowConfidence);
-  updateDriftState(bestPrediction, isLowConfidence, deltaMs);
+  updateMonitoringUI(bestPrediction, isUncertain);
+  updateDriftState(bestPrediction, isUncertain, deltaMs);
+  updateSessionSummary(bestPrediction, isUncertain, deltaMs);
 }
 
 function getSmoothedPredictions(rawPredictions) {
@@ -1488,48 +2704,77 @@ function drawPoseOverlay(sourceCanvas, pose) {
 
   if (pose && typeof tmPose !== "undefined") {
     const minPartConfidence = 0.5;
-    tmPose.drawKeypoints(pose.keypoints, minPartConfidence, ctx, 4, "#ECEBE6", "#181816");
-    tmPose.drawSkeleton(pose.keypoints, minPartConfidence, ctx, 2, "#ECEBE6");
+    ctx.save();
+    ctx.shadowColor = "rgba(246, 181, 90, 0.85)";
+    ctx.shadowBlur = 10;
+    tmPose.drawSkeleton(pose.keypoints, minPartConfidence, ctx, 2.5, "#F6B55A");
+    tmPose.drawKeypoints(pose.keypoints, minPartConfidence, ctx, 4.5, "#C25A24", "#FFE0A3");
+    ctx.restore();
   }
 }
 
 // ============================================================================
-// Right Column UI Updates (Active Posture + Screen 3 Low-Confidence State)
+// Monitoring Panel UI Updates (MONITORING & UNCERTAIN Sub-State)
 // ============================================================================
-function updateCoachingUI(bestPrediction, allPredictions, isLowConfidence) {
+function updateMonitoringUI(bestPrediction, isUncertain) {
   const pct = Math.round(Math.max(0, Math.min(1, bestPrediction.probability)) * 100);
-  dom.confidenceValue.textContent = pct + "%";
+  dom.confidenceLabel.textContent = pct + "% Confidence";
   dom.confidenceFill.style.width = pct + "%";
+  dom.confidenceMarker.style.left = pct + "%";
   dom.confidenceProgressbar.setAttribute("aria-valuenow", String(pct));
 
-  if (isLowConfidence) {
-    // Screen 3: Low-Confidence / Occlusion Warning State (< 75%)
+  if (isUncertain) {
+    state.currentPostureLabel = "Uncertain";
+    state.currentPostureTone = "muted";
+    state.currentShortCue = "Center your upper body";
     dom.postureReadout.textContent = "Uncertain";
-    dom.postureReadout.className = "posture-readout state-alert";
+    dom.postureReadout.className = "posture-readout state-muted";
+    dom.postureStatusBadge.textContent = "Low confidence";
+    dom.postureStatusBadge.className = "posture-badge badge-muted";
     dom.postureAction.textContent =
       "Center your upper body in the frame and check your lighting.";
-    dom.confidenceFill.className = "progress-fill fill-alert";
-    asciiCompanion.setState("Uncertain");
+    dom.confidenceFill.className = "gauge-fill fill-muted";
+    dom.confidenceMarker.className = "gauge-marker";
+    blockCompanion.setState("Uncertain");
   } else {
-    const meta = resolvePostureMeta(bestPrediction.className);
     const canonicalKey = resolveCanonicalPostureKey(bestPrediction.className);
+    const meta = POSTURE_CLASSES[canonicalKey];
+    const isOk = meta.tone === "ok";
+
+    state.currentPostureLabel = meta.label;
+    state.currentPostureTone = isOk ? "ok" : "alert";
+    state.currentShortCue = meta.shortCue;
     dom.postureReadout.textContent = meta.label;
-    dom.postureReadout.className =
-      "posture-readout " + (meta.tone === "ok" ? "state-ok" : "state-alert");
+    dom.postureReadout.className = "posture-readout " + (isOk ? "state-ok" : "state-alert");
+    dom.postureStatusBadge.textContent = meta.badge;
+    dom.postureStatusBadge.className = "posture-badge " + (isOk ? "badge-ok" : "badge-alert");
     dom.postureAction.textContent = meta.action;
-    dom.confidenceFill.className =
-      "progress-fill " + (meta.tone === "ok" ? "fill-ok" : "fill-alert");
-    asciiCompanion.setState(canonicalKey);
+    dom.confidenceFill.className = "gauge-fill " + (isOk ? "fill-ok" : "fill-alert");
+    dom.confidenceMarker.className = "gauge-marker " + (isOk ? "marker-ok" : "marker-alert");
+    blockCompanion.setState(canonicalKey);
   }
+
+  syncMiniView();
+  updateTabPresence();
 }
 
 // ============================================================================
-// 10-Second Continuous Posture Drift Counter
+// 10-Second Continuous Posture Drift Timer (MONITORING Only)
 // ============================================================================
-function updateDriftState(bestPrediction, isLowConfidence, deltaMs) {
-  // Pause drift counter when confidence falls below CONFIG.CONFIDENCE_THRESHOLD
-  if (isLowConfidence) {
-    updateDriftUI(state.driftElapsedMs);
+function resetDriftState() {
+  state.driftElapsedMs = 0;
+  state.driftChimeTriggered = false;
+  state.driftAlertActive = false;
+  updateDriftUI(0, false);
+}
+
+function updateDriftState(bestPrediction, isUncertain, deltaMs) {
+  if (state.appState !== APP_STATE.MONITORING) {
+    return;
+  }
+
+  if (isUncertain) {
+    updateDriftUI(state.driftElapsedMs, true);
     return;
   }
 
@@ -1537,46 +2782,98 @@ function updateDriftState(bestPrediction, isLowConfidence, deltaMs) {
   const targetMs = CONFIG.DRIFT_ALERT_SECONDS * 1000;
 
   if (!meta.isDrift) {
-    // Immediate reset on 01_Upright_Natural
     state.driftElapsedMs = 0;
     state.driftChimeTriggered = false;
+    state.driftAlertActive = false;
   } else {
     state.driftElapsedMs = Math.min(targetMs, state.driftElapsedMs + deltaMs);
     if (state.driftElapsedMs >= targetMs && !state.driftChimeTriggered) {
       state.driftChimeTriggered = true;
-      playGentleChime();
+      state.driftAlertActive = true;
+      playDriftChime();
+      firePostureNotification(meta.label, meta.action);
     }
   }
 
-  updateDriftUI(state.driftElapsedMs);
+  updateDriftUI(state.driftElapsedMs, false);
 }
 
-function updateDriftUI(elapsedMs) {
+function updateDriftUI(elapsedMs, isPausedUncertain) {
   const targetSec = CONFIG.DRIFT_ALERT_SECONDS;
   const currentSec = Math.min(targetSec, Math.floor(elapsedMs / 1000));
-  const paddedCurrent = String(currentSec).padStart(2, "0");
-  const paddedTarget = String(targetSec).padStart(2, "0");
+  const remainingSec = Math.max(0, targetSec - currentSec);
+  const pct = Math.min(100, (elapsedMs / (targetSec * 1000)) * 100);
 
-  dom.driftTimerValue.textContent = paddedCurrent + "s / " + paddedTarget + "s";
+  dom.driftTimerValue.textContent =
+    String(currentSec).padStart(2, "0") + "s / " + String(targetSec).padStart(2, "0") + "s";
+  dom.driftBarFill.style.width = pct.toFixed(1) + "%";
 
+  const isDrifting = elapsedMs > 0;
   const isAlert = currentSec >= targetSec;
-  dom.driftTimerValue.classList.toggle("is-alert", isAlert);
-  dom.driftPrompt.hidden = !isAlert;
-  asciiCompanion.setDriftAlert(isAlert);
+  const showActiveAlert = isAlert && !isPausedUncertain;
+  state.driftAlertActive = showActiveAlert;
+
+  dom.driftTimerValue.classList.toggle("is-alert", isDrifting && !isPausedUncertain);
+  dom.driftSubnote.classList.toggle("is-alert", showActiveAlert);
+
+  // Stronger visual alert state only when poor posture is actively detected (paused on Uncertain)
+  if (dom.companionCard) {
+    dom.companionCard.classList.toggle("drift-alert-active", showActiveAlert);
+  }
+  if (dom.readoutBlock) {
+    dom.readoutBlock.classList.toggle("drift-alert-active", showActiveAlert);
+  }
+  if (dom.driftAlertBanner) {
+    dom.driftAlertBanner.className = "drift-alert-banner";
+    if (showActiveAlert) {
+      dom.driftAlertBanner.classList.add("is-alert");
+      dom.driftAlertBanner.textContent = "Held for 10s. Sit tall to clear this alert.";
+    } else if (isPausedUncertain) {
+      dom.driftAlertBanner.classList.add("is-paused-uncertain");
+      dom.driftAlertBanner.textContent = isAlert
+        ? "Alert paused. Recenter in frame."
+        : "Monitoring paused. Recenter in frame.";
+    } else if (isDrifting) {
+      dom.driftAlertBanner.classList.add("is-calm");
+      dom.driftAlertBanner.textContent = "Posture drift detected. Alert in " + remainingSec + "s.";
+    } else {
+      dom.driftAlertBanner.classList.add("is-calm");
+      dom.driftAlertBanner.textContent = "Aligned posture. No active alerts.";
+    }
+  }
+
+  if (showActiveAlert) {
+    dom.driftSubnote.textContent = "Reset your posture now";
+  } else if (isPausedUncertain) {
+    dom.driftSubnote.textContent = "Paused (Uncertain)";
+  } else if (isDrifting) {
+    dom.driftSubnote.textContent = "Alert in " + remainingSec + "s";
+  } else {
+    dom.driftSubnote.textContent = "Aligned posture";
+  }
+
+  syncCompanionModeTag();
+  syncMiniView();
+  updateTabPresence();
 }
 
 // ============================================================================
-// 20-20-20 Ergonomic Micro-Break Timer
+// 20-20-20 Ergonomic Micro-Break Timer (Single-Interval Guard)
 // ============================================================================
 function startBreakTimer() {
-  if (state.breakRunning) {
+  if (state.breakRunning || state.breakIntervalId !== null) {
     return;
   }
   unlockAudioContext();
   if (state.breakRemainingSec <= 0) {
     state.breakRemainingSec = 20 * 60;
   }
-  dom.breakPrompt.hidden = true;
+  state.breakAlertActive = false;
+  dom.breakTimerValue.classList.remove("is-alert");
+  dom.breakSubnote.classList.remove("is-alert");
+  updateBreakTimerUI();
+  updateTabPresence();
+
   state.breakRunning = true;
   syncBreakButtons();
 
@@ -1587,16 +2884,21 @@ function startBreakTimer() {
     }
     if (state.breakRemainingSec <= 0) {
       pauseBreakTimer();
-      dom.breakPrompt.hidden = false;
+      state.breakAlertActive = true;
       dom.breakTimerValue.classList.add("is-alert");
-      playGentleChime();
+      dom.breakSubnote.classList.add("is-alert");
+      dom.breakSubnote.textContent =
+        "20-20-20 break: Look 20 feet away for 20s and relax your shoulders.";
+      playBreakChime();
+      fireBreakNotification();
+      updateTabPresence();
     }
   }, 1000);
 }
 
 function pauseBreakTimer() {
   state.breakRunning = false;
-  if (state.breakIntervalId) {
+  if (state.breakIntervalId !== null) {
     window.clearInterval(state.breakIntervalId);
     state.breakIntervalId = null;
   }
@@ -1606,9 +2908,11 @@ function pauseBreakTimer() {
 function resetBreakTimer() {
   pauseBreakTimer();
   state.breakRemainingSec = 20 * 60;
-  dom.breakPrompt.hidden = true;
+  state.breakAlertActive = false;
   dom.breakTimerValue.classList.remove("is-alert");
+  dom.breakSubnote.classList.remove("is-alert");
   updateBreakTimerUI();
+  updateTabPresence();
 }
 
 function syncBreakButtons() {
@@ -1621,10 +2925,15 @@ function updateBreakTimerUI() {
   const secs = state.breakRemainingSec % 60;
   dom.breakTimerValue.textContent =
     String(mins).padStart(2, "0") + ":" + String(secs).padStart(2, "0");
+
+  if (state.breakRemainingSec > 0) {
+    const minsLeft = Math.max(1, Math.ceil(state.breakRemainingSec / 60));
+    dom.breakSubnote.textContent = "Next 20s micro-break in " + minsLeft + " min";
+  }
 }
 
 // ============================================================================
-// Unseen Test Image Batch Evaluator (Synced with v2 Geometric Assist Pipeline)
+// Independent Unseen Test Image Batch Evaluator (Works in Any State / IDLE)
 // ============================================================================
 function handleEvalFileSelection(event) {
   const files = Array.from(event.target.files || []);
@@ -1684,7 +2993,6 @@ async function runBatchEvaluation() {
       const { pose, posenetOutput } = await model.estimatePose(offscreenCanvas);
       const rawPredictions = await model.predict(posenetOutput);
 
-      // Run v2 uncalibrated geometric assist fallback when enabled in CONFIG
       const assistedPredictions = applyGeometricAssist(
         rawPredictions,
         pose,
@@ -1749,7 +3057,8 @@ function appendEvalTableRow(record) {
 
   const tdConf = document.createElement("td");
   tdConf.className = "num-col";
-  tdConf.textContent = (record.confidence * 100).toFixed(1) + "% (" + record.confidence.toFixed(4) + ")";
+  tdConf.textContent =
+    (record.confidence * 100).toFixed(1) + "% (" + record.confidence.toFixed(4) + ")";
 
   const tdVer = document.createElement("td");
   tdVer.textContent = record.model_version;

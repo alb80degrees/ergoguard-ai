@@ -4,118 +4,269 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>ErgoGuard AI</title>
+  <link id="dynamic-favicon" rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='6' fill='%23141916'/%3E%3C/svg%3E">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="./style.css">
+  <script>
+    (function () {
+      try {
+        var savedTheme = window.localStorage.getItem("ergoguard_theme");
+        var darkQuery = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
+        document.documentElement.setAttribute("data-theme", savedTheme === "dark" || savedTheme === "light" ? savedTheme : (darkQuery ? "dark" : "light"));
+
+        var savedMotion = window.localStorage.getItem("ergoguard_reduce_motion");
+        var motionQuery = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+        var reduce = savedMotion === "true" || savedMotion === "false" ? savedMotion === "true" : motionQuery;
+        document.documentElement.setAttribute("data-reduce-motion", String(reduce));
+      } catch (e) {}
+    })();
+  </script>
 </head>
 <body>
   <header class="site-header" role="banner">
     <div class="header-inner">
-      <span class="site-title">ErgoGuard AI</span>
-      <button type="button" id="top-session-btn" class="btn btn-primary">Start posture check</button>
+      <div class="brand-lockup">
+        <span class="brand-mark" aria-hidden="true">
+          <svg width="28" height="28" viewBox="0 0 28 28" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <circle cx="11" cy="5.5" r="2.75" stroke="currentColor" stroke-width="1.6"/>
+            <path d="M9.5 10C8 12.2 8 15.8 9.8 18.2C10.9 19.6 11 21.8 10.6 24" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+            <path d="M12.5 10.5C13.6 12.5 13.6 15.5 12.5 17.5" stroke="var(--brand-green)" stroke-width="1.6" stroke-linecap="round" stroke-dasharray="2 2.5"/>
+            <rect x="15.5" y="13.5" width="9.5" height="9.5" rx="3" fill="var(--brand-green)"/>
+            <path d="M18.3 18.2H22.2M18.3 16.2H22.2M18.3 20.2H22.2" stroke="#FFFFFF" stroke-width="1.35" stroke-linecap="round"/>
+          </svg>
+        </span>
+        <span class="site-title">ErgoGuard AI</span>
+        <span class="brand-pill">v2 &middot; Local inference &middot; Privacy-safe</span>
+      </div>
+
+      <div class="header-actions">
+        <button type="button" id="about-open-btn" class="btn btn-secondary btn-compact">About</button>
+        <button type="button" id="settings-open-btn" class="btn btn-secondary btn-compact">Settings</button>
+        <span id="session-status-pill" class="status-pill status-idle" aria-live="polite">
+          <span class="status-dot" aria-hidden="true"></span>
+          <span id="session-status-text">Ready</span>
+        </span>
+        <button type="button" id="top-session-btn" class="btn btn-primary">Begin calibration</button>
+      </div>
     </div>
   </header>
 
   <main class="main-container">
-    <!-- Screen 1: Landing / Setup -->
-    <section id="setup-screen" class="setup-screen" aria-labelledby="setup-heading">
-      <pre id="landing-ascii-stage" class="ascii-stage ascii-stage-landing" aria-hidden="true"></pre>
-
-      <h1 id="setup-heading" class="setup-headline">Check your desk posture while you study.</h1>
-
-      <ul class="setup-list">
-        <li>Works best at a 45-degree desk angle or straight-on laptop webcam. Click Calibrate upright once you are seated comfortably.</li>
-        <li>Keep your head, ears, shoulders, and elbows inside the frame.</li>
-        <li>Face your room light so your shoulders stay clearly visible.</li>
-      </ul>
-
-      <div class="setup-actions">
-        <button type="button" id="landing-start-btn" class="btn btn-primary">Start posture check</button>
-      </div>
-
-      <div id="setup-error" class="error-message" role="alert" hidden>
-        <p id="setup-error-title" class="error-title">Camera access unavailable.</p>
-        <p id="setup-error-detail" class="error-detail">
-          Open site permissions in your browser address bar, set Camera to Allow for this page, and press Start posture check again.
-        </p>
-      </div>
-    </section>
-
-    <!-- Screen 2 & Screen 3: Active Workspace -->
-    <section id="workspace-screen" class="workspace-screen" aria-label="Posture check workspace" hidden>
-      <div class="workspace-grid">
-        <!-- Left column: Recessed camera viewport and quiet inline control rows -->
-        <div class="camera-column">
-          <div class="camera-well" id="camera-well">
-            <canvas id="webcam-canvas" width="480" height="360" aria-label="Live webcam feed with pose skeleton overlay"></canvas>
-            <div id="camera-loading" class="camera-loading">Starting camera and pose model...</div>
+    <!-- Screen 1: Mandatory Calibration Gate (IDLE / Onboarding) -->
+    <section id="idle-screen" class="idle-screen" aria-labelledby="idle-heading">
+      <div class="idle-split">
+        <div class="panel-card companion-card idle-companion-card">
+          <div class="panel-card-header">
+            <span class="panel-card-label">Posture Companion</span>
+            <span class="mono-tag">Standby</span>
           </div>
-
-          <div class="camera-controls">
-            <div class="camera-controls-buttons">
-              <button type="button" id="sound-toggle-btn" class="btn btn-secondary" aria-pressed="true">Sound alerts: On</button>
-              <button type="button" id="calibrate-btn" class="btn btn-secondary">Calibrate upright</button>
-              <button type="button" id="mirror-toggle-btn" class="btn btn-secondary" aria-pressed="true">Mirror camera: On</button>
-            </div>
-            <span id="model-version-label" class="model-version-text">v2 (Refined)</span>
-          </div>
-
-          <div class="calibration-bar" aria-live="polite">
-            <span id="calibration-status" class="calibration-status-text">Not calibrated</span>
-            <button type="button" id="calibration-reset-btn" class="text-btn" hidden>Reset calibration</button>
+          <div class="terminal-bezel">
+            <pre id="landing-figure-stage" class="figure-stage" aria-hidden="true"></pre>
           </div>
         </div>
 
-        <!-- Right column: Unboxed typographic stack -->
-        <div class="coaching-column" aria-live="polite" aria-atomic="false">
-          <pre id="ascii-stage" class="ascii-stage" aria-hidden="true"></pre>
+        <div class="idle-copy">
+          <h1 id="idle-heading" class="setup-headline">Check your desk posture while you study</h1>
+          <p class="idle-note">
+            Before monitoring starts, we calibrate a 1-second baseline to fit your camera angle.
+          </p>
 
-          <div class="status-stack">
-            <h2 id="posture-readout" class="posture-readout state-muted">Uncertain</h2>
-            <p id="posture-action" class="posture-action">
-              Center your upper body in the frame and check your lighting.
+          <ol class="setup-rules">
+            <li>Position your camera at a 45-degree desk angle or straight-on laptop view.</li>
+            <li>Keep your head, ears, and both shoulders clearly inside the frame.</li>
+            <li>Face your room light so your upper body stays evenly illuminated.</li>
+          </ol>
+
+          <div class="setup-actions">
+            <button type="button" id="begin-calibration-btn" class="btn btn-primary">Begin Calibration</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Screen 4: Error Recovery -->
+    <section id="error-screen" class="error-screen" role="alert" aria-labelledby="error-title" hidden>
+      <div class="panel-card error-card">
+        <h1 id="error-title" class="error-title">Camera access unavailable.</h1>
+        <p id="error-detail" class="error-detail">
+          Open site permissions in your browser address bar, set Camera to Allow for this page, and select Try Again.
+        </p>
+        <div class="error-actions">
+          <button type="button" id="error-retry-btn" class="btn btn-primary">Try Again</button>
+          <button type="button" id="error-back-btn" class="btn btn-secondary">Back</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Screen 2 (CALIBRATING) & Screen 3 (MONITORING): Two-Column Workspace -->
+    <section id="workspace-screen" class="workspace-screen" aria-label="Posture workspace" hidden>
+      <div class="workspace-grid">
+        <!-- Left Panel: Camera Viewport + Control Strip + Telemetry Ribbon -->
+        <div class="left-panel">
+          <div class="panel-card camera-card">
+            <div class="camera-stage-wrap">
+              <div class="camera-well" id="camera-well">
+                <canvas id="webcam-canvas" width="480" height="360" aria-label="Live webcam feed with PoseNet skeleton overlay"></canvas>
+                <div id="camera-loading" class="camera-loading">Loading pose model and camera...</div>
+                <div id="camera-paused-overlay" class="camera-loading" hidden>Session paused. Select Resume Session to continue.</div>
+              </div>
+            </div>
+
+            <!-- Single-Row Control Strip -->
+            <div class="control-strip">
+              <div class="control-strip-row">
+                <div class="control-buttons-group">
+                  <button type="button" id="pip-toggle-btn" class="btn btn-secondary btn-compact" hidden><span class="btn-label">Mini view</span><kbd class="keycap" aria-hidden="true">P</kbd></button>
+                  <button type="button" id="sound-toggle-btn" class="btn btn-secondary btn-compact" aria-pressed="true"><span class="btn-label">Audio: On</span><kbd class="keycap" aria-hidden="true">M</kbd></button>
+                  <button type="button" id="mirror-toggle-btn" class="btn btn-secondary btn-compact" aria-pressed="true">Mirror: On</button>
+                  <button type="button" id="strip-cancel-btn" class="btn btn-secondary btn-compact">Cancel</button>
+                </div>
+                <span id="calibrated-angle-badge" class="calibrated-badge" hidden>&#10003; Calibrated: Front angle</span>
+              </div>
+              <p id="control-hint" class="control-hint" role="status" hidden></p>
+            </div>
+
+            <!-- Embedded Bottom Telemetry Ribbon -->
+            <div id="telemetry-ribbon" class="telemetry-ribbon" aria-live="off">
+              <span class="telemetry-item">
+                <span class="telemetry-key">Neck Ratio:</span>
+                <span id="telemetry-neck-ratio" class="mono-data">--</span>
+              </span>
+              <span class="telemetry-sep" aria-hidden="true">&middot;</span>
+              <span class="telemetry-item">
+                <span class="telemetry-key">Shoulder Tilt:</span>
+                <span id="telemetry-shoulder-tilt" class="mono-data">--</span>
+              </span>
+              <span class="telemetry-sep" aria-hidden="true">&middot;</span>
+              <span class="telemetry-item">
+                <span class="telemetry-key">Face Distance:</span>
+                <span id="telemetry-face-distance" class="mono-data">--</span>
+              </span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Right Panel: Companion Monitor + Active Calibration or Monitoring Dashboard -->
+        <div class="right-panel" aria-live="polite" aria-atomic="false">
+          <!-- Dark Recessed Companion Monitor -->
+          <div id="companion-card" class="panel-card companion-card">
+            <div class="panel-card-header">
+              <span class="panel-card-label">Posture companion</span>
+              <span id="companion-mode-tag" class="mono-tag">Calibrating</span>
+            </div>
+            <div id="terminal-bezel" class="terminal-bezel">
+              <pre id="figure-stage" class="figure-stage" aria-hidden="true"></pre>
+            </div>
+          </div>
+
+          <!-- Screen 2 Right Panel: Active Calibration Setup -->
+          <div id="calibration-panel" class="panel-card calibration-card">
+            <h2 class="calibration-heading">Capture Upright Baseline</h2>
+            <p class="calibration-instruction">
+              Position head, ears, and shoulders inside the frame. Sit comfortably upright and look straight at your screen.
             </p>
-          </div>
 
-          <div class="confidence-block">
-            <div class="confidence-header">
-              <span class="field-label">Confidence</span>
-              <span id="confidence-value" class="tabular-num">0%</span>
-            </div>
-            <div class="progress-track" role="progressbar" aria-label="Posture prediction confidence" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="confidence-progressbar">
-              <div id="confidence-fill" class="progress-fill"></div>
-            </div>
-          </div>
-
-          <hr class="hairline-divider">
-
-          <div class="timers-stack">
-            <div class="data-row" id="drift-row">
-              <div class="data-row-main">
-                <span class="field-label">Poor posture drift</span>
-                <div class="drift-readout-group">
-                  <span id="drift-prompt" class="drift-prompt" hidden>Reset your posture</span>
-                  <span id="drift-timer-value" class="tabular-num data-value">00s / 10s</span>
-                </div>
-              </div>
+            <div class="readiness-badges" aria-label="PoseNet readiness">
+              <span id="ready-face-badge" class="readiness-badge">
+                <span class="badge-dot" aria-hidden="true"></span>
+                <span>Face clear</span>
+              </span>
+              <span id="ready-shoulders-badge" class="readiness-badge">
+                <span class="badge-dot" aria-hidden="true"></span>
+                <span>Shoulders visible</span>
+              </span>
+              <span id="ready-still-badge" class="readiness-badge">
+                <span class="badge-dot" aria-hidden="true"></span>
+                <span>Holding still</span>
+              </span>
             </div>
 
-            <div class="data-row" id="break-row">
-              <div class="data-row-main">
-                <span class="field-label">Break timer</span>
-                <div class="break-controls-group">
-                  <span id="break-timer-value" class="tabular-num data-value">20:00</span>
-                  <div class="inline-text-actions" role="group" aria-label="Break timer controls">
-                    <button type="button" id="break-start-btn" class="text-btn">Start</button>
-                    <button type="button" id="break-pause-btn" class="text-btn" disabled>Pause</button>
-                    <button type="button" id="break-reset-btn" class="text-btn">Reset</button>
-                  </div>
-                </div>
-              </div>
-              <p id="break-prompt" class="inline-alert-note" role="status" hidden>
-                Look 20 feet away for 20 seconds, relax your shoulders, and drink water.
+            <div id="calibration-progress-block" class="calibration-progress-block" hidden>
+              <p id="calibration-progress" class="calibration-progress mono-data">
+                Sit tall, hands off mouse... 2
               </p>
+              <div class="calibration-bar-track" aria-hidden="true">
+                <div id="calibration-bar-fill" class="calibration-bar-fill"></div>
+              </div>
+            </div>
+
+            <div class="calibration-actions">
+              <button type="button" id="capture-baseline-btn" class="btn btn-primary" disabled>Capture Upright Baseline</button>
+              <button type="button" id="cancel-calibration-btn" class="btn btn-secondary">Cancel</button>
+            </div>
+          </div>
+
+          <!-- Screen 3 Right Panel: Live Posture Monitoring Dashboard -->
+          <div id="monitoring-panel" class="monitoring-panel" hidden>
+            <div id="readout-block" class="readout-block">
+              <div class="readout-title-row">
+                <h2 id="posture-readout" class="posture-readout state-muted">Uncertain</h2>
+                <span id="posture-status-badge" class="posture-badge badge-muted">Low confidence</span>
+              </div>
+              <div id="drift-alert-banner" class="drift-alert-banner is-calm" role="status">
+                Monitoring active. Keep your upper body centered.
+              </div>
+              <p id="posture-action" class="posture-action">
+                Center your upper body in the frame and check your lighting.
+              </p>
+            </div>
+
+            <!-- Fine Linear Confidence Gauge with Tick Marks -->
+            <div class="confidence-gauge-block">
+              <div class="gauge-track" id="confidence-progressbar" role="progressbar" aria-label="Posture prediction confidence" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+                <div class="gauge-ticks" aria-hidden="true">
+                  <span></span><span></span><span></span><span></span><span></span>
+                  <span></span><span></span><span></span><span></span><span></span>
+                  <span></span>
+                </div>
+                <div id="confidence-fill" class="gauge-fill fill-muted"></div>
+                <div id="confidence-marker" class="gauge-marker"></div>
+              </div>
+              <div class="gauge-meta">
+                <span id="confidence-label" class="mono-data">0% Confidence</span>
+                <span class="gauge-meta-sep" aria-hidden="true">&middot;</span>
+                <span id="confidence-cal-tag">Calibrated</span>
+              </div>
+            </div>
+
+            <!-- Timers Grid (2 Columns) -->
+            <div class="timers-grid">
+              <!-- Card 1: Poor Posture Drift -->
+              <div class="panel-card timer-card" id="drift-card">
+                <span class="timer-card-title">Poor posture drift</span>
+                <div id="drift-timer-value" class="timer-readout mono-data">00s / 10s</div>
+                <div class="drift-bar-track" aria-hidden="true">
+                  <div id="drift-bar-fill" class="drift-bar-fill"></div>
+                </div>
+                <p id="drift-subnote" class="timer-subnote">Aligned posture</p>
+              </div>
+
+              <!-- Card 2: 20-20-20 Break Timer -->
+              <div class="panel-card timer-card" id="break-card">
+                <span class="timer-card-title">20-20-20 Break Timer</span>
+                <div id="break-timer-value" class="timer-readout mono-data">20:00</div>
+                <div class="micro-btn-group" role="group" aria-label="20-20-20 break timer controls">
+                  <button type="button" id="break-start-btn" class="micro-btn">Start</button>
+                  <button type="button" id="break-pause-btn" class="micro-btn" disabled>Pause</button>
+                  <button type="button" id="break-reset-btn" class="micro-btn">Reset</button>
+                </div>
+                <p id="break-subnote" class="timer-subnote">Next 20s micro-break in 20 min</p>
+              </div>
+            </div>
+
+            <!-- Quiet Session Upright Summary -->
+            <div class="session-summary-line" aria-live="off">
+              <span>Session upright: <strong id="session-upright-pct" class="mono-data">0%</strong></span>
+              <span class="summary-divider" aria-hidden="true">|</span>
+              <span>Streak: <strong id="session-streak-value" class="mono-data">00:00</strong></span>
+            </div>
+
+            <!-- Bottom Actions -->
+            <div class="dashboard-actions">
+              <button type="button" id="recalibrate-btn" class="btn btn-secondary"><span class="btn-label">Recalibrate upright</span><kbd class="keycap" aria-hidden="true">C</kbd></button>
+              <button type="button" id="pause-session-btn" class="btn btn-secondary"><span class="btn-label">Pause session</span><kbd class="keycap" aria-hidden="true">Space</kbd></button>
             </div>
           </div>
         </div>
@@ -124,32 +275,37 @@
   </main>
 
   <footer class="site-footer">
-    <p class="footer-disclaimer">
-      Educational ergonomic guide only, not a medical diagnosis. Consult a healthcare professional for persistent pain. All video stays on your device.
-    </p>
+    <div class="footer-top-row">
+      <p class="footer-disclaimer">
+        Educational ergonomic guide only &middot; Not a medical diagnosis &middot; All vision processing remains entirely local on your device
+      </p>
+      <button type="button" id="shortcuts-open-btn" class="btn btn-secondary btn-compact shortcuts-footer-btn">
+        <span class="btn-label">Shortcuts</span><kbd class="keycap" aria-hidden="true">?</kbd>
+      </button>
+    </div>
 
     <details id="evaluator-drawer" class="evaluator-details">
-      <summary class="evaluator-summary">Evaluate unseen test images (CSV)</summary>
+      <summary class="evaluator-summary">Developer Evaluation &amp; Unseen Test Tools (CSV)</summary>
       <div class="evaluator-body">
-        <p id="geo-debug-readout" class="geo-debug-readout tabular-num">
+        <p id="geo-debug-readout" class="geo-debug-readout mono-data">
           Live geometry: camera inactive (faceScale: n/a | neckCollapse: n/a | shoulderTiltRatio: n/a)
         </p>
 
         <p class="evaluator-help">
-          Select held-out test images to run local PoseNet and Teachable Machine classification and export a CSV table.
+          Select held-out test images to run local PoseNet and Teachable Machine classification and export a CSV table for Google Colab evaluation.
         </p>
 
         <div class="evaluator-controls">
           <label for="eval-file-input" class="btn btn-secondary file-input-label">
-            Select test images
+            Select Test Images
           </label>
           <input type="file" id="eval-file-input" accept="image/*" multiple class="sr-only">
-          <button type="button" id="eval-run-btn" class="btn btn-primary" disabled>Evaluate images</button>
+          <button type="button" id="eval-run-btn" class="btn btn-primary" disabled>Evaluate Images</button>
           <button type="button" id="eval-download-btn" class="btn btn-secondary" disabled>Download CSV</button>
-          <span id="eval-status-text" class="eval-status tabular-num">No images selected.</span>
+          <span id="eval-status-text" class="eval-status mono-data">No images selected.</span>
         </div>
 
-        <div id="eval-error" class="error-message" role="alert" hidden></div>
+        <div id="eval-error" class="eval-error-box" role="alert" hidden></div>
 
         <div id="eval-table-wrapper" class="eval-table-wrapper" hidden>
           <table class="eval-table">
@@ -167,6 +323,161 @@
       </div>
     </details>
   </footer>
+
+  <!-- About & Team Dialog (Does not interrupt active webcam session) -->
+  <dialog id="about-dialog" class="about-dialog" aria-labelledby="about-dialog-title">
+    <div class="about-dialog-inner">
+      <div class="about-dialog-header">
+        <h2 id="about-dialog-title" class="about-dialog-title">About ErgoGuard AI</h2>
+        <button type="button" id="about-close-btn" class="btn btn-secondary btn-compact">Close</button>
+      </div>
+
+      <div class="about-dialog-body">
+        <section class="about-section">
+          <h3 class="about-heading">What this is</h3>
+          <p class="about-text">
+            ErgoGuard AI watches your seated posture through your webcam and nudges you when you start to slouch, lean sideways, or crane your neck forward. It was built for students and desk workers who lose track of their posture during long study sessions, aligned with UN SDG 3 (Good Health and Well-Being).
+          </p>
+        </section>
+
+        <section class="about-section">
+          <h3 class="about-heading">How it works and your privacy</h3>
+          <ul class="about-list">
+            <li>Runs locally in your browser using TensorFlow.js and a custom Teachable Machine Pose model.</li>
+            <li>Combines model predictions with your 1-second upright calibration ratios so it works on both straight-on and angled webcams.</li>
+            <li>Zero video frames are recorded, stored, or sent to any server.</li>
+          </ul>
+          <p class="about-text">
+            Tracked posture classes: <strong>Upright</strong> (neutral spine and level shoulders), <strong>Forward head</strong> (chin jutting toward the screen), <strong>Slouched back</strong> (hunched shoulders and compressed neck), and <strong>Side lean</strong> (tilted torso or resting heavily on one side).
+          </p>
+        </section>
+
+        <section class="about-section">
+          <h3 class="about-heading">Who made it</h3>
+          <p class="about-meta">
+            BSIT 3-2, Group 6<br>
+            Polytechnic University of the Philippines - Santa Rosa Campus<br>
+            ELECT IT-E1: Applied Machine Learning
+          </p>
+          <ul class="team-list">
+            <li><strong>Alvin Jan L. Calambro</strong> - Project Manager, Repository &amp; Documentation</li>
+            <li><strong>Neil Ashley L. Apolinar</strong> - Data Engineering &amp; Privacy</li>
+            <li><strong>Franz Marco R. Basbas</strong> - Machine Learning &amp; Model Evaluation</li>
+            <li><strong>Earl Laurence J. Lucero</strong> - Web App Development &amp; UI/UX</li>
+            <li><strong>Revo Ivan E. Trinidad</strong> - QA Testing &amp; Demo Production</li>
+          </ul>
+        </section>
+
+        <section class="about-section">
+          <h3 class="about-heading">Shortcuts and disclaimer</h3>
+          <div class="shortcuts-grid" aria-label="Keyboard shortcuts">
+            <span class="shortcut-item"><kbd>Space</kbd> Pause or resume</span>
+            <span class="shortcut-item"><kbd>C</kbd> Recalibrate</span>
+            <span class="shortcut-item"><kbd>M</kbd> Toggle sound</span>
+            <span class="shortcut-item"><kbd>P</kbd> Toggle mini view</span>
+            <span class="shortcut-item"><kbd>?</kbd> Show shortcuts</span>
+          </div>
+          <p class="about-disclaimer">
+            This tool is an educational ergonomic guide, not a medical device or clinical diagnosis. Talk to a doctor or physical therapist if you have ongoing neck, shoulder, or back pain.
+          </p>
+        </section>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Settings Modal (Does not interrupt active webcam session) -->
+  <dialog id="settings-dialog" class="modal-dialog settings-dialog" aria-labelledby="settings-dialog-title">
+    <div class="modal-dialog-inner">
+      <div class="modal-dialog-header">
+        <h2 id="settings-dialog-title" class="modal-dialog-title">Settings</h2>
+        <button type="button" id="settings-done-btn" class="btn btn-primary btn-compact">Done</button>
+      </div>
+
+      <div class="modal-dialog-body">
+        <section class="settings-group">
+          <h3 class="settings-group-title">Appearance and motion</h3>
+
+          <div class="setting-row">
+            <div class="setting-info">
+              <span class="setting-label">Theme</span>
+              <span class="setting-desc">Switch between light stone and dark charcoal surfaces.</span>
+            </div>
+            <div class="segmented-control" role="group" aria-label="Color theme">
+              <button type="button" id="theme-light-btn" class="segment-btn" aria-pressed="true">Light</button>
+              <button type="button" id="theme-dark-btn" class="segment-btn" aria-pressed="false">Dark</button>
+            </div>
+          </div>
+
+          <div class="setting-row">
+            <div class="setting-info">
+              <span class="setting-label">Reduce motion</span>
+              <span class="setting-desc">Turn off UI transitions, alert pulses, and companion animation.</span>
+            </div>
+            <button type="button" id="setting-reduce-motion" class="switch-btn" role="switch" aria-checked="false" aria-label="Reduce motion">
+              <span class="switch-thumb" aria-hidden="true"></span>
+            </button>
+          </div>
+        </section>
+
+        <section class="settings-group">
+          <h3 class="settings-group-title">Session and alerts</h3>
+
+          <div class="setting-row">
+            <div class="setting-info">
+              <span class="setting-label">Audio alerts</span>
+              <span class="setting-desc">Play chimes for 10-second drift and 20-20-20 breaks.</span>
+            </div>
+            <button type="button" id="setting-audio" class="switch-btn" role="switch" aria-checked="true" aria-label="Audio alerts">
+              <span class="switch-thumb" aria-hidden="true"></span>
+            </button>
+          </div>
+
+          <div class="setting-row">
+            <div class="setting-info">
+              <span class="setting-label">Desktop notifications</span>
+              <span class="setting-desc">Send browser alerts when you switch to another tab.</span>
+            </div>
+            <button type="button" id="setting-notifications" class="switch-btn" role="switch" aria-checked="false" aria-label="Desktop notifications">
+              <span class="switch-thumb" aria-hidden="true"></span>
+            </button>
+          </div>
+          <p id="setting-notif-status" class="setting-status-note" role="status" hidden></p>
+
+          <div class="setting-row">
+            <div class="setting-info">
+              <span class="setting-label">Mirror camera</span>
+              <span class="setting-desc">Flip webcam feed horizontally to match your desk angle.</span>
+            </div>
+            <button type="button" id="setting-mirror" class="switch-btn" role="switch" aria-checked="true" aria-label="Mirror camera">
+              <span class="switch-thumb" aria-hidden="true"></span>
+            </button>
+          </div>
+        </section>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Quick Keyboard Shortcuts Dialog -->
+  <dialog id="shortcuts-dialog" class="modal-dialog shortcuts-dialog" aria-labelledby="shortcuts-dialog-title">
+    <div class="modal-dialog-inner">
+      <div class="modal-dialog-header">
+        <h2 id="shortcuts-dialog-title" class="modal-dialog-title">Keyboard shortcuts</h2>
+        <button type="button" id="shortcuts-close-btn" class="btn btn-secondary btn-compact">Close</button>
+      </div>
+      <div class="modal-dialog-body">
+        <div class="shortcuts-grid" aria-label="Active keyboard shortcuts">
+          <span class="shortcut-item"><kbd>Space</kbd> Pause or resume</span>
+          <span class="shortcut-item"><kbd>C</kbd> Recalibrate upright</span>
+          <span class="shortcut-item"><kbd>M</kbd> Toggle audio alerts</span>
+          <span class="shortcut-item"><kbd>P</kbd> Toggle mini view</span>
+          <span class="shortcut-item"><kbd>?</kbd> Show shortcuts</span>
+        </div>
+        <p class="about-disclaimer">
+          Session shortcuts work while monitoring is active and are ignored when typing in inputs or when a dialog is open.
+        </p>
+      </div>
+    </div>
+  </dialog>
 
   <!-- Client-side TensorFlow.js & Teachable Machine Pose CDNs -->
   <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@1.3.1/dist/tf.min.js"></script>

@@ -120,7 +120,7 @@ table {
 }
 
 .header-inner {
-  max-width: 1180px;
+  max-width: 1120px;
   margin: 0 auto;
   padding: 14px 28px;
   display: flex;
@@ -152,14 +152,9 @@ table {
   color: var(--ink-primary);
 }
 
-.brand-pill {
-  display: inline-flex;
-  align-items: center;
-  padding: 3px 10px;
-  border-radius: 6px;
-  background-color: var(--surface-well);
-  border: 1px solid var(--border-subtle);
-  font-size: 12px;
+.about-version {
+  margin: 8px 0 0;
+  font-size: 12.5px;
   font-weight: 500;
   color: var(--ink-muted);
 }
@@ -342,9 +337,11 @@ html[data-theme="dark"] .btn-primary .keycap {
 .main-container {
   flex: 1;
   width: 100%;
-  max-width: 1180px;
+  max-width: 1120px;
   margin: 0 auto;
   padding: 14px 28px 18px;
+  display: flex;
+  flex-direction: column;
 }
 
 .panel-card {
@@ -368,105 +365,247 @@ html[data-theme="dark"] .btn-primary .keycap {
 }
 
 /* ==========================================================================
-   Dark Recessed Posture Companion Terminal (Balanced Height)
+   Dark Recessed Posture Companion Terminal (Shared size on every screen)
    ========================================================================== */
 .companion-card {
   padding: 10px 12px 12px;
 }
 
 .terminal-bezel {
+  /* Dark-stage signal tones keep AA contrast on the recessed screen in both themes */
+  --stage-ink: #F4F3EF;
+  --stage-ok: #3A9A62;
+  --stage-alert: #D86A31;
+  --stage-muted: #8A908B;
   background-color: var(--dark-terminal);
   border: 1px solid var(--terminal-border);
   border-radius: 6px;
-  padding: 8px 10px;
   display: flex;
   align-items: center;
   justify-content: center;
-  min-height: 122px;
+  height: 176px;
   overflow: hidden;
   transition: border-color 180ms var(--ease-tactile);
 }
 
 .figure-stage {
-  margin: 0;
-  font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 6px;
-  font-weight: 400;
-  line-height: 1;
-  letter-spacing: 0;
-  white-space: pre;
+  width: 120px;
+  height: 120px;
+  flex-shrink: 0;
   user-select: none;
-  color: #F4F3EF;
+  color: var(--stage-ink);
   transition: color 200ms var(--ease-tactile);
 }
 
+.figure-stage svg,
+.pip-figure svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
 .figure-stage.figure-ok {
-  color: #88E0AE;
+  color: var(--stage-ok);
 }
 
 .figure-stage.figure-alert {
-  color: #F6B55A;
+  color: var(--stage-alert);
 }
 
 .figure-stage.figure-muted {
-  color: #8A908B;
+  color: var(--stage-muted);
 }
 
 /* ==========================================================================
    Screen 1: Mandatory Calibration Gate (IDLE / Onboarding)
    ========================================================================== */
 .idle-screen {
-  max-width: 960px;
-  margin: 12px auto 0;
-}
-
-.idle-split {
-  display: grid;
-  grid-template-columns: minmax(260px, 340px) minmax(0, 1fr);
-  gap: 36px;
-  align-items: start;
-}
-
-.idle-copy {
-  padding-top: 4px;
-}
-
-.setup-headline {
-  margin: 0 0 12px;
-  font-size: clamp(28px, 3.6vw, 36px);
-  font-weight: 700;
-  line-height: 1.15;
-  letter-spacing: -0.025em;
-  color: var(--ink-primary);
-}
-
-.idle-note {
-  margin: 0 0 20px;
-  font-size: 16px;
-  color: var(--ink-muted);
-  max-width: 54ch;
-}
-
-.setup-rules {
-  margin: 0 0 26px;
-  padding-left: 20px;
-  color: var(--ink-primary);
-  font-size: 15px;
-}
-
-.setup-rules li {
-  margin-bottom: 8px;
-  padding-left: 4px;
-}
-
-.setup-rules li:last-child {
-  margin-bottom: 0;
-}
-
-.setup-actions {
+  width: 100%;
+  flex: 1;
   display: flex;
   align-items: center;
-  gap: 10px;
+  padding: 20px 0;
+}
+
+.idle-hero-grid {
+  width: 100%;
+  display: grid;
+  grid-template-columns: minmax(0, 1.27fr) minmax(340px, 1fr);
+  gap: 48px;
+  align-items: center;
+}
+
+.idle-copy-col {
+  min-width: 0;
+}
+
+.idle-headline {
+  margin: 0 0 16px;
+  font-size: clamp(2.25rem, 3.6vw, 3.1rem);
+  font-weight: 600;
+  line-height: 1.06;
+  letter-spacing: -0.03em;
+  max-width: 16ch;
+  color: var(--ink-primary);
+}
+
+.idle-lead {
+  margin: 0 0 24px;
+  font-size: 16px;
+  line-height: 1.55;
+  color: var(--ink-muted);
+  max-width: 52ch;
+}
+
+.idle-action-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px 18px;
+  margin-bottom: 28px;
+}
+
+.idle-cta-btn {
+  padding: 12px 22px;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.idle-privacy-note {
+  font-size: 13.5px;
+  line-height: 1.4;
+  color: var(--ink-muted);
+}
+
+.idle-setup-strip {
+  padding-top: 22px;
+  border-top: 1px solid var(--border-subtle);
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 18px;
+}
+
+.idle-setup-title {
+  margin: 0 0 4px;
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--ink-primary);
+}
+
+.idle-setup-text {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.45;
+  color: var(--ink-muted);
+}
+
+/* Right Column: Interactive Posture Companion Preview Card */
+.idle-preview-col {
+  min-width: 0;
+}
+
+.idle-preview-card {
+  background-color: var(--surface-panel);
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  overflow: hidden;
+  transition: background-color 180ms var(--ease-tactile), border-color 180ms var(--ease-tactile);
+}
+
+.idle-preview-body {
+  padding: 14px 16px;
+}
+
+.idle-preview-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.idle-preview-state {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.2;
+  transition: color 160ms var(--ease-tactile);
+}
+
+.idle-preview-state.state-ok {
+  color: var(--brand-green);
+}
+
+.idle-preview-state.state-alert {
+  color: var(--brand-alert);
+}
+
+.idle-preview-selector {
+  margin-top: 12px;
+  padding: 3px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 3px;
+  background-color: var(--surface-well);
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+}
+
+.idle-preview-btn {
+  padding: 7px 10px;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.2;
+  border-radius: 4px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ink-muted);
+  cursor: pointer;
+  text-align: center;
+  transition: background-color 150ms var(--ease-tactile), border-color 150ms var(--ease-tactile), color 150ms var(--ease-tactile), transform 120ms var(--ease-tactile);
+}
+
+.idle-preview-btn:hover {
+  color: var(--ink-primary);
+}
+
+.idle-preview-btn:active {
+  transform: scale(0.98);
+}
+
+.idle-preview-btn[aria-pressed="true"] {
+  background-color: var(--surface-panel);
+  border-color: var(--border-subtle);
+  color: var(--ink-primary);
+  font-weight: 600;
+}
+
+.idle-preview-tip {
+  margin: 12px 0 0;
+  min-height: 2.9em;
+  font-size: 13.5px;
+  line-height: 1.45;
+  color: var(--ink-muted);
+}
+
+.idle-capability-footer {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  background-color: var(--surface-well);
+  border-top: 1px solid var(--border-subtle);
+}
+
+.idle-capability-item {
+  padding: 9px 10px;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.3;
+  color: var(--ink-muted);
+  text-align: center;
+}
+
+.idle-capability-item + .idle-capability-item {
+  border-left: 1px solid var(--border-subtle);
 }
 
 /* ==========================================================================
@@ -507,13 +646,16 @@ html[data-theme="dark"] .btn-primary .keycap {
    ========================================================================== */
 .workspace-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1.38fr) minmax(320px, 1fr);
+  grid-template-columns: minmax(0, 1.2fr) minmax(320px, 1fr);
   gap: 0;
-  align-items: start;
+  align-items: stretch;
 }
 
+/* Left column grows so the camera card bottom lines up with the right column */
 .left-panel {
   padding-right: 26px;
+  display: flex;
+  flex-direction: column;
 }
 
 .right-panel {
@@ -527,16 +669,23 @@ html[data-theme="dark"] .btn-primary .keycap {
 /* Left Panel: Camera Card + Control Strip + Telemetry Ribbon */
 .camera-card {
   overflow: hidden;
+  flex: 1 0 auto;
+  display: flex;
+  flex-direction: column;
 }
 
 .camera-stage-wrap {
   padding: 12px 12px 0;
+  flex: 1 0 auto;
+  display: flex;
+  flex-direction: column;
 }
 
 .camera-well {
   position: relative;
   width: 100%;
   aspect-ratio: 4 / 3;
+  flex: 1 0 auto;
   background-color: var(--dark-terminal);
   border: 1px solid var(--border-subtle);
   border-radius: 6px;
@@ -982,7 +1131,7 @@ html[data-theme="dark"] .btn-primary .keycap {
    ========================================================================== */
 .site-footer {
   width: 100%;
-  max-width: 1180px;
+  max-width: 1120px;
   margin: 0 auto;
   padding: 12px 28px 20px;
   border-top: 1px solid var(--border-subtle);
@@ -1548,10 +1697,14 @@ body.pip-body {
 }
 
 .pip-bezel {
+  --stage-ink: #F4F3EF;
+  --stage-ok: #3A9A62;
+  --stage-alert: #D86A31;
+  --stage-muted: #8A908B;
   background-color: var(--dark-terminal);
   border: 1px solid var(--terminal-border);
   border-radius: 5px;
-  padding: 5px 6px;
+  padding: 5px;
   flex-shrink: 0;
 }
 
@@ -1559,26 +1712,24 @@ body.pip-body {
   border-color: #FFFFFF;
 }
 
+/* 72px keeps an exact 3px-per-block scale on the 24-block grid */
 .pip-figure {
-  margin: 0;
-  font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 3.8px;
-  line-height: 1;
-  white-space: pre;
+  width: 72px;
+  height: 72px;
   user-select: none;
-  color: #F4F3EF;
+  color: var(--stage-ink);
 }
 
 .pip-figure.figure-ok {
-  color: #88E0AE;
+  color: var(--stage-ok);
 }
 
 .pip-figure.figure-alert {
-  color: #F6B55A;
+  color: var(--stage-alert);
 }
 
 .pip-figure.figure-muted {
-  color: #8A908B;
+  color: var(--stage-muted);
 }
 
 .pip-info {
@@ -1733,9 +1884,13 @@ body.pip-body {
     padding-right: 16px;
   }
 
-  .idle-split {
+  .idle-screen {
+    padding: 8px 0;
+  }
+
+  .idle-hero-grid {
     grid-template-columns: 1fr;
-    gap: 24px;
+    gap: 28px;
   }
 
   .workspace-grid {
@@ -1762,6 +1917,13 @@ body.pip-body {
   }
 }
 
+@media (max-width: 640px) {
+  .idle-setup-strip {
+    grid-template-columns: 1fr;
+    gap: 14px;
+  }
+}
+
 @media (max-width: 520px) {
   .timers-grid {
     grid-template-columns: 1fr;
@@ -1769,6 +1931,15 @@ body.pip-body {
 
   .shortcuts-grid {
     grid-template-columns: 1fr;
+  }
+
+  .idle-capability-footer {
+    grid-template-columns: 1fr;
+  }
+
+  .idle-capability-item + .idle-capability-item {
+    border-left: 0;
+    border-top: 1px solid var(--border-subtle);
   }
 }
 

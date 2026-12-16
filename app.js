@@ -30,6 +30,7 @@ const APP_STATE = {
 const POSTURE_CLASSES = {
   "01_Upright_Natural": {
     label: "Upright Natural",
+    previewLabel: "Upright",
     badge: "\u2713 Aligned",
     tone: "ok",
     isDrift: false,
@@ -106,267 +107,287 @@ function findClassIndex(predictions, targetKey) {
 }
 
 // ============================================================================
-// Solid-Block Wayfinding Silhouettes (Strict 32 cols x 18 rows, '█' & ' ' only)
+// Square-Pixel Posture Silhouettes (24 x 24 grid, '#' filled, '.' empty, shared baseline at row 21)
 // ============================================================================
+const FIGURE_GRID = 24;
+
+const UPRIGHT_FRAME_1 = [
+  "........................",
+  "........................",
+  "..........####..........",
+  ".........######.........",
+  ".........######.........",
+  ".........######.........",
+  ".........######.........",
+  "..........####..........",
+  "........................",
+  "....################....",
+  "...##################...",
+  "...###.##########.###...",
+  "...###.##########.###...",
+  "...###.##########.###...",
+  "...###.##########.###...",
+  "...###.##########.###...",
+  "...###.##########.###...",
+  "...###.##########.###...",
+  "...###.##########.###...",
+  "....##.##########.##....",
+  ".......##########.......",
+  ".......##########.......",
+  "........................",
+  "........................"
+];
+
+// Calm breathing rhythm: head lifts one block, torso stays planted on the baseline
+const UPRIGHT_FRAME_2 = [
+  "........................",
+  "..........####..........",
+  ".........######.........",
+  ".........######.........",
+  ".........######.........",
+  ".........######.........",
+  "..........####..........",
+  "........................",
+  "........................"
+].concat(UPRIGHT_FRAME_1.slice(9));
+
+const QUESTION_GLYPH = [
+  ".##.",
+  "#..#",
+  "...#",
+  "..#.",
+  ".#..",
+  "....",
+  ".#.."
+];
+
+function overlayGlyph(rows, glyph, x, y) {
+  const out = rows.map(function (r) {
+    return r.split("");
+  });
+  for (let gy = 0; gy < glyph.length; gy++) {
+    for (let gx = 0; gx < glyph[gy].length; gx++) {
+      if (glyph[gy][gx] === "#") {
+        out[y + gy][x + gx] = "#";
+      }
+    }
+  }
+  return out.map(function (r) {
+    return r.join("");
+  });
+}
+
 const BLOCK_FIGURES = {
-  Idle: [
-    [
-      "                                ",
-      "             ██████             ",
-      "            ████████            ",
-      "            ████████            ",
-      "             ██████             ",
-      "                                ",
-      "         ██████████████         ",
-      "       ██████████████████       ",
-      "      ████  ████████  ████      ",
-      "      ████  ████████  ████      ",
-      "      ████  ████████  ████      ",
-      "      ████  ████████  ████      ",
-      "      ████  ████████  ████      ",
-      "       ██   ████████   ██       ",
-      "            ████████            ",
-      "            ████████            ",
-      "            ████████            ",
-      "                                "
-    ],
-    [
-      "                                ",
-      "                                ",
-      "             ██████             ",
-      "            ████████            ",
-      "            ████████            ",
-      "             ██████             ",
-      "                                ",
-      "         ██████████████         ",
-      "       ██████████████████       ",
-      "      ████  ████████  ████      ",
-      "      ████  ████████  ████      ",
-      "      ████  ████████  ████      ",
-      "      ████  ████████  ████      ",
-      "      ████  ████████  ████      ",
-      "       ██   ████████   ██       ",
-      "            ████████            ",
-      "            ████████            ",
-      "                                "
-    ]
-  ],
+  Idle: [UPRIGHT_FRAME_1, UPRIGHT_FRAME_2],
 
-  "01_Upright_Natural": [
-    [
-      "                                ",
-      "             ██████             ",
-      "            ████████            ",
-      "            ████████            ",
-      "             ██████             ",
-      "                                ",
-      "         ██████████████         ",
-      "       ██████████████████       ",
-      "      ████  ████████  ████      ",
-      "      ████  ████████  ████      ",
-      "      ████  ████████  ████      ",
-      "      ████  ████████  ████      ",
-      "      ████  ████████  ████      ",
-      "       ██   ████████   ██       ",
-      "            ████████            ",
-      "            ████████            ",
-      "            ████████            ",
-      "                                "
-    ],
-    [
-      "                                ",
-      "                                ",
-      "             ██████             ",
-      "            ████████            ",
-      "            ████████            ",
-      "             ██████             ",
-      "                                ",
-      "         ██████████████         ",
-      "       ██████████████████       ",
-      "      ████  ████████  ████      ",
-      "      ████  ████████  ████      ",
-      "      ████  ████████  ████      ",
-      "      ████  ████████  ████      ",
-      "      ████  ████████  ████      ",
-      "       ██   ████████   ██       ",
-      "            ████████            ",
-      "            ████████            ",
-      "                                "
-    ]
-  ],
+  "01_Upright_Natural": [UPRIGHT_FRAME_1, UPRIGHT_FRAME_2],
 
+  // Side view facing right (torso upwards): upright back and forearm, head jutting forward on an angled neck
   "02_Forward_Head": [
     [
-      "                                ",
-      "                                ",
-      "                ██████          ",
-      "               ████████         ",
-      "               ████████         ",
-      "                ██████          ",
-      "             ████               ",
-      "         ████████               ",
-      "        ██████████              ",
-      "        ██████████              ",
-      "        ██████████              ",
-      "        █████████████           ",
-      "        ████████████████        ",
-      "        ██████████              ",
-      "        ██████████              ",
-      "        ██████████              ",
-      "        ██████████              ",
-      "                                "
+      "........................",
+      "........................",
+      "...............####.....",
+      "..............######....",
+      "..............######....",
+      "..............######....",
+      "..............######....",
+      "...............####.....",
+      "...........#####........",
+      ".........#####..........",
+      ".....#########..........",
+      "....##########..........",
+      "....###.######..........",
+      "....###.######..........",
+      "....###.######..........",
+      "....###.######..........",
+      "....################....",
+      "....################....",
+      ".....#########..........",
+      ".....#########..........",
+      ".....#########..........",
+      ".....#########..........",
+      "........................",
+      "........................"
     ],
     [
-      "                                ",
-      "                                ",
-      "                 ██████         ",
-      "                ████████        ",
-      "                ████████        ",
-      "                 ██████         ",
-      "              ████              ",
-      "         █████████              ",
-      "        ██████████              ",
-      "        ██████████              ",
-      "        ██████████              ",
-      "        █████████████           ",
-      "        ████████████████        ",
-      "        ██████████              ",
-      "        ██████████              ",
-      "        ██████████              ",
-      "        ██████████              ",
-      "                                "
+      "........................",
+      "........................",
+      "................####....",
+      "...............######...",
+      "...............######...",
+      "...............######...",
+      "...............######...",
+      "................####....",
+      "............#####.......",
+      ".........######.........",
+      ".....#########..........",
+      "....##########..........",
+      "....###.######..........",
+      "....###.######..........",
+      "....###.######..........",
+      "....###.######..........",
+      "....################....",
+      "....################....",
+      ".....#########..........",
+      ".....#########..........",
+      ".....#########..........",
+      ".....#########..........",
+      "........................",
+      "........................"
     ]
   ],
 
+  // Side view facing right (torso upwards): curved C-shaped back, rolled shoulders, low forward head, resting forearm
   "03_Slouched_Back": [
     [
-      "                                ",
-      "                                ",
-      "                                ",
-      "                                ",
-      "                                ",
-      "          ██████                ",
-      "        ██████████   ██████     ",
-      "       ████████████ ████████    ",
-      "      █████████████ ████████    ",
-      "      ██████████     ██████     ",
-      "      ██████████                ",
-      "       ██████████               ",
-      "        █████████████           ",
-      "         ██████████████         ",
-      "          ██████████            ",
-      "           ██████████           ",
-      "           ██████████           ",
-      "                                "
+      "........................",
+      "........................",
+      "........................",
+      "........................",
+      "........................",
+      "................####....",
+      "...............######...",
+      "........#####..######...",
+      "......########.######...",
+      ".....################...",
+      "....###########.####....",
+      "...###########..........",
+      "...###.#######..........",
+      "...###.#######..........",
+      "...###.#######..........",
+      "...###.#######..........",
+      "....################....",
+      "....################....",
+      ".....###########........",
+      "......##########........",
+      "......##########........",
+      "......##########........",
+      "........................",
+      "........................"
     ],
     [
-      "                                ",
-      "                                ",
-      "                                ",
-      "                                ",
-      "                                ",
-      "                                ",
-      "          ██████                ",
-      "        ██████████   ██████     ",
-      "       ████████████ ████████    ",
-      "      █████████████ ████████    ",
-      "      ██████████     ██████     ",
-      "      ██████████                ",
-      "       ██████████               ",
-      "        █████████████           ",
-      "         ██████████████         ",
-      "          ██████████            ",
-      "           ██████████           ",
-      "                                "
+      "........................",
+      "........................",
+      "........................",
+      "........................",
+      "........................",
+      "........................",
+      "................####....",
+      "........#####..######...",
+      "......########.######...",
+      ".....#########.######...",
+      "....################....",
+      "...###########..####....",
+      "...###.#######..........",
+      "...###.#######..........",
+      "...###.#######..........",
+      "...###.#######..........",
+      "....################....",
+      "....################....",
+      ".....###########........",
+      "......##########........",
+      "......##########........",
+      "......##########........",
+      "........................",
+      "........................"
     ]
   ],
 
+  // Front view (torso upwards): raised left shoulder, dropped right shoulder, and torso leaning right
   "04_Side_Lean": [
     [
-      "                                ",
-      "                                ",
-      "                  ██████        ",
-      "                 ████████       ",
-      "                 ████████       ",
-      "                  ██████        ",
-      "                                ",
-      "          ██████                ",
-      "        ████████████            ",
-      "       ████  ██████████         ",
-      "       ████   ███████████       ",
-      "       ████    ████████ ████    ",
-      "        ██     ████████ ████    ",
-      "               ████████ ████    ",
-      "              ████████  ████    ",
-      "             ████████    ██     ",
-      "            ████████            ",
-      "                                "
+      "........................",
+      "........................",
+      "..............####......",
+      ".............######.....",
+      ".............######.....",
+      ".............######.....",
+      ".............######.....",
+      "..............####......",
+      "........................",
+      "........######..........",
+      "......###########.......",
+      ".....###.##########.....",
+      ".....###.############...",
+      "....###.##########.###..",
+      "....###.##########.###..",
+      "...###.##########.###...",
+      "...###.##########.###...",
+      "...###.##########.###...",
+      "....##.##########.###...",
+      ".......##########.##....",
+      ".......##########.......",
+      ".......##########.......",
+      "........................",
+      "........................"
     ],
     [
-      "                                ",
-      "                                ",
-      "                   ██████       ",
-      "                  ████████      ",
-      "                  ████████      ",
-      "                   ██████       ",
-      "                                ",
-      "          ██████                ",
-      "        ████████████            ",
-      "       ████  ██████████         ",
-      "       ████   ███████████       ",
-      "       ████    ████████ ████    ",
-      "        ██     ████████ ████    ",
-      "               ████████ ████    ",
-      "              ████████  ████    ",
-      "             ████████    ██     ",
-      "            ████████            ",
-      "                                "
+      "........................",
+      "........................",
+      "...............####.....",
+      "..............######....",
+      "..............######....",
+      "..............######....",
+      "..............######....",
+      "...............####.....",
+      "........................",
+      "........######..........",
+      "......###########.......",
+      ".....###.##########.....",
+      ".....###.############...",
+      "....###.##########.###..",
+      "....###.##########.###..",
+      "...###.##########.###...",
+      "...###.##########.###...",
+      "...###.##########.###...",
+      "....##.##########.###...",
+      ".......##########.##....",
+      ".......##########.......",
+      ".......##########.......",
+      "........................",
+      "........................"
     ]
   ],
 
+  // Upright silhouette with a blocky question mark in the top-right corner
   Uncertain: [
-    [
-      "                                ",
-      "             ██████      ████   ",
-      "            ████████    ██  ██  ",
-      "            ████████       ██   ",
-      "             ██████       ██    ",
-      "                                ",
-      "         ██████████████   ██    ",
-      "       ██████████████████       ",
-      "      ████  ████████  ████      ",
-      "      ████  ████████  ████      ",
-      "      ████  ████████  ████      ",
-      "      ████  ████████  ████      ",
-      "      ████  ████████  ████      ",
-      "       ██   ████████   ██       ",
-      "            ████████            ",
-      "            ████████            ",
-      "            ████████            ",
-      "                                "
-    ],
-    [
-      "                         ████   ",
-      "             ██████     ██  ██  ",
-      "            ████████       ██   ",
-      "            ████████      ██    ",
-      "             ██████             ",
-      "                          ██    ",
-      "         ██████████████         ",
-      "       ██████████████████       ",
-      "      ████  ████████  ████      ",
-      "      ████  ████████  ████      ",
-      "      ████  ████████  ████      ",
-      "      ████  ████████  ████      ",
-      "      ████  ████████  ████      ",
-      "       ██   ████████   ██       ",
-      "            ████████            ",
-      "            ████████            ",
-      "            ████████            ",
-      "                                "
-    ]
+    overlayGlyph(UPRIGHT_FRAME_1, QUESTION_GLYPH, 19, 0),
+    overlayGlyph(UPRIGHT_FRAME_1, QUESTION_GLYPH, 19, 1)
   ]
 };
+
+// Convert a 24 x 24 grid into a crisp square-pixel SVG (one rect per horizontal run)
+function figureRowsToSvg(rows) {
+  let rects = "";
+  for (let y = 0; y < rows.length; y++) {
+    const row = rows[y];
+    let x = 0;
+    while (x < row.length) {
+      if (row[x] === "#") {
+        const start = x;
+        while (x < row.length && row[x] === "#") {
+          x++;
+        }
+        rects += '<rect x="' + start + '" y="' + y + '" width="' + (x - start) + '" height="1"/>';
+      } else {
+        x++;
+      }
+    }
+  }
+  return (
+    '<svg viewBox="0 0 ' + FIGURE_GRID + " " + FIGURE_GRID +
+    '" shape-rendering="crispEdges" fill="currentColor" aria-hidden="true" focusable="false">' +
+    rects +
+    "</svg>"
+  );
+}
+
+// Pre-render every frame once so state switches only swap a cached string
+const FIGURE_SVG_CACHE = {};
+Object.keys(BLOCK_FIGURES).forEach(function (key) {
+  FIGURE_SVG_CACHE[key] = BLOCK_FIGURES[key].map(figureRowsToSvg);
+});
 
 // ============================================================================
 // Solid-Block Figure Companion Controller (Calm 900ms 2-frame rhythm)
@@ -382,6 +403,7 @@ function createBlockCompanion() {
   let landingEl = null;
   let secondaryEl = null;
   let currentKey = "Idle";
+  let landingKey = "01_Upright_Natural";
   let frameIndex = 0;
   let loopTimerId = null;
   let reducedMotion = false;
@@ -419,9 +441,9 @@ function createBlockCompanion() {
     if (!el) {
       return;
     }
-    const frames = BLOCK_FIGURES[key] || BLOCK_FIGURES.Idle;
+    const frames = FIGURE_SVG_CACHE[key] || FIGURE_SVG_CACHE.Idle;
     const safeIdx = idx % frames.length;
-    el.textContent = frames[safeIdx].join("\n");
+    el.innerHTML = frames[safeIdx];
   }
 
   function renderWorkspace(key, idx) {
@@ -438,14 +460,15 @@ function createBlockCompanion() {
     frameIndex = 0;
 
     if (activeSurface === "landing") {
-      applyToneClass(landingEl, "Idle");
-      renderTo(landingEl, "Idle", 0);
+      const frames = BLOCK_FIGURES[landingKey] || BLOCK_FIGURES["01_Upright_Natural"];
+      applyToneClass(landingEl, landingKey);
+      renderTo(landingEl, landingKey, 0);
       if (reducedMotion) {
         return;
       }
       loopTimerId = window.setInterval(function () {
-        frameIndex = (frameIndex + 1) % BLOCK_FIGURES.Idle.length;
-        renderTo(landingEl, "Idle", frameIndex);
+        frameIndex = (frameIndex + 1) % frames.length;
+        renderTo(landingEl, landingKey, frameIndex);
       }, 900);
       return;
     }
@@ -496,6 +519,19 @@ function createBlockCompanion() {
     setReducedMotion: function (flag) {
       reducedMotion = Boolean(flag);
       startLoop();
+    },
+
+    setLandingState: function (newKey) {
+      if (!BLOCK_FIGURES[newKey]) {
+        return;
+      }
+      landingKey = newKey;
+      if (activeSurface === "landing") {
+        startLoop();
+      } else {
+        applyToneClass(landingEl, landingKey);
+        renderTo(landingEl, landingKey, 0);
+      }
     },
 
     showLanding: function () {
@@ -597,7 +633,12 @@ const state = {
 
   // Independent unseen test image evaluator state
   evalFiles: [],
-  evalResults: []
+  evalResults: [],
+
+  // Landing (IDLE) interactive 4-class posture preview state
+  idlePreviewKey: "01_Upright_Natural",
+  idlePreviewUserLocked: false,
+  idlePreviewTimerId: null
 };
 
 // DOM References
@@ -628,6 +669,9 @@ const dom = {
 
   idleScreen: document.getElementById("idle-screen"),
   landingFigureStage: document.getElementById("landing-figure-stage"),
+  idlePreviewStateLabel: document.getElementById("idle-preview-state-label"),
+  idlePreviewSelector: document.getElementById("idle-preview-selector"),
+  idlePreviewTip: document.getElementById("idle-preview-tip"),
   beginCalibrationBtn: document.getElementById("begin-calibration-btn"),
 
   errorScreen: document.getElementById("error-screen"),
@@ -723,6 +767,7 @@ function applyThemeAndMotion() {
   dom.settingReduceMotion.setAttribute("aria-checked", String(state.reduceMotion));
 
   blockCompanion.setReducedMotion(state.reduceMotion);
+  syncIdlePreviewCycle();
   syncPipThemeAndMotion();
 }
 
@@ -823,11 +868,87 @@ function savePreferences() {
 }
 
 // ============================================================================
+// IDLE Interactive 4-Class Posture Companion Preview
+// ============================================================================
+const PREVIEW_CLASS_ORDER = [
+  "01_Upright_Natural",
+  "02_Forward_Head",
+  "03_Slouched_Back",
+  "04_Side_Lean"
+];
+const IDLE_PREVIEW_INTERVAL_MS = 3500;
+
+function renderIdlePreview(classKey) {
+  const key = POSTURE_CLASSES[classKey] ? classKey : "01_Upright_Natural";
+  const meta = POSTURE_CLASSES[key];
+  state.idlePreviewKey = key;
+
+  blockCompanion.setLandingState(key);
+
+  if (dom.idlePreviewStateLabel) {
+    dom.idlePreviewStateLabel.textContent = meta.previewLabel || meta.label;
+    dom.idlePreviewStateLabel.className =
+      "idle-preview-state " + (meta.tone === "ok" ? "state-ok" : "state-alert");
+  }
+
+  if (dom.idlePreviewTip) {
+    dom.idlePreviewTip.textContent = meta.action;
+  }
+
+  if (dom.idlePreviewSelector && typeof dom.idlePreviewSelector.querySelectorAll === "function") {
+    const buttons = dom.idlePreviewSelector.querySelectorAll("[data-preview-class]");
+    for (let i = 0; i < buttons.length; i++) {
+      const btnKey = buttons[i].getAttribute("data-preview-class");
+      buttons[i].setAttribute("aria-pressed", String(btnKey === key));
+    }
+  }
+}
+
+function stopIdlePreviewCycle() {
+  if (state.idlePreviewTimerId !== null) {
+    window.clearInterval(state.idlePreviewTimerId);
+    state.idlePreviewTimerId = null;
+  }
+}
+
+function syncIdlePreviewCycle() {
+  stopIdlePreviewCycle();
+  if (
+    state.appState !== APP_STATE.IDLE ||
+    state.reduceMotion ||
+    state.idlePreviewUserLocked
+  ) {
+    return;
+  }
+
+  state.idlePreviewTimerId = window.setInterval(function () {
+    if (
+      state.appState !== APP_STATE.IDLE ||
+      state.reduceMotion ||
+      state.idlePreviewUserLocked
+    ) {
+      stopIdlePreviewCycle();
+      return;
+    }
+    const idx = PREVIEW_CLASS_ORDER.indexOf(state.idlePreviewKey);
+    const nextKey = PREVIEW_CLASS_ORDER[(idx + 1) % PREVIEW_CLASS_ORDER.length];
+    renderIdlePreview(nextKey);
+  }, IDLE_PREVIEW_INTERVAL_MS);
+}
+
+function selectIdlePreviewClass(classKey) {
+  state.idlePreviewUserLocked = true;
+  stopIdlePreviewCycle();
+  renderIdlePreview(classKey);
+}
+
+// ============================================================================
 // Initialization
 // ============================================================================
 function initApp() {
   loadPreferences();
   blockCompanion.init(dom.figureStage, dom.landingFigureStage);
+  renderIdlePreview(state.idlePreviewKey);
   applyThemeAndMotion();
   updateDriftUI(0, false);
   updateBreakTimerUI();
@@ -838,6 +959,19 @@ function initApp() {
   syncNotificationUI();
   syncScreenVisibility();
   updateTabPresence();
+
+  // Interactive 4-class posture preview selector on IDLE screen
+  if (dom.idlePreviewSelector && typeof dom.idlePreviewSelector.querySelectorAll === "function") {
+    const previewBtns = dom.idlePreviewSelector.querySelectorAll("[data-preview-class]");
+    for (let i = 0; i < previewBtns.length; i++) {
+      previewBtns[i].addEventListener("click", function (event) {
+        const targetKey = event.currentTarget.getAttribute("data-preview-class");
+        if (targetKey) {
+          selectIdlePreviewClass(targetKey);
+        }
+      });
+    }
+  }
 
   // About modal listeners (never interrupts active webcam session)
   dom.aboutOpenBtn.addEventListener("click", openAboutDialog);
@@ -1095,16 +1229,19 @@ function syncScreenVisibility() {
   if (s === APP_STATE.IDLE) {
     dom.sessionStatusPill.classList.add("status-idle");
     dom.sessionStatusText.textContent = "Ready";
-    dom.topSessionBtn.textContent = "Begin calibration";
-    dom.topSessionBtn.className = "btn btn-primary";
+    dom.topSessionBtn.hidden = true;
+    syncIdlePreviewCycle();
   } else if (s === APP_STATE.CALIBRATING) {
+    stopIdlePreviewCycle();
     dom.sessionStatusPill.classList.add("status-calibrating");
     dom.sessionStatusText.textContent = "Calibrating";
     dom.companionModeTag.textContent = "Calibrating";
     dom.companionModeTag.classList.remove("is-alert");
-    dom.topSessionBtn.textContent = "Cancel";
+    dom.topSessionBtn.hidden = false;
+    dom.topSessionBtn.textContent = "Stop session";
     dom.topSessionBtn.className = "btn btn-secondary";
   } else if (isMonitoring) {
+    stopIdlePreviewCycle();
     if (state.isPaused) {
       dom.sessionStatusPill.classList.add("status-paused");
       dom.sessionStatusText.textContent = "Session paused";
@@ -1117,11 +1254,14 @@ function syncScreenVisibility() {
       syncCompanionModeTag();
       setButtonLabel(dom.pauseSessionBtn, "Pause session");
     }
+    dom.topSessionBtn.hidden = false;
     dom.topSessionBtn.textContent = "Stop session";
     dom.topSessionBtn.className = "btn btn-secondary";
   } else if (s === APP_STATE.ERROR) {
+    stopIdlePreviewCycle();
     dom.sessionStatusPill.classList.add("status-calibrating");
     dom.sessionStatusText.textContent = "Camera error";
+    dom.topSessionBtn.hidden = false;
     dom.topSessionBtn.textContent = "Try again";
     dom.topSessionBtn.className = "btn btn-primary";
   }
@@ -1430,13 +1570,18 @@ function fireBreakNotification() {
 // ============================================================================
 // Dynamic Tab Title & Inline SVG Favicon
 // ============================================================================
-function buildDotFavicon(hexColor) {
-  const encoded = encodeURIComponent(hexColor);
-  return (
-    "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='6' fill='" +
-    encoded +
-    "'/%3E%3C/svg%3E"
-  );
+// Same geometric brand mark as the navbar, with the status square recolored live
+function buildBrandFavicon(indicatorHex) {
+  const svg =
+    "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28'>" +
+    "<rect width='28' height='28' rx='6' fill='#141916'/>" +
+    "<circle cx='9.75' cy='7.75' r='2.75' fill='#F4F3EF'/>" +
+    "<rect x='8' y='12' width='3.5' height='10' rx='0.75' fill='#F4F3EF'/>" +
+    "<rect x='8' y='12' width='11' height='3' rx='0.75' fill='#F4F3EF'/>" +
+    "<rect x='8' y='16.75' width='7.5' height='2.75' rx='0.75' fill='#F4F3EF'/>" +
+    "<rect x='16.5' y='18' width='5' height='5' rx='1.25' fill='" + indicatorHex + "'/>" +
+    "</svg>";
+  return "data:image/svg+xml," + encodeURIComponent(svg);
 }
 
 function updateTabPresence() {
@@ -1445,7 +1590,7 @@ function updateTabPresence() {
   }
 
   let title = "ErgoGuard AI";
-  let dotColor = "#141916";
+  let dotColor = "#3A9A62";
 
   if (state.appState === APP_STATE.MONITORING) {
     if (state.breakAlertActive) {
@@ -1456,16 +1601,16 @@ function updateTabPresence() {
       dotColor = "#C25A24";
     } else if (state.currentPostureTone === "ok") {
       title = "ErgoGuard AI";
-      dotColor = "#1B5E3A";
+      dotColor = "#3A9A62";
     } else {
       title = "ErgoGuard AI";
-      dotColor = "#5E6460";
+      dotColor = "#8A908B";
     }
   }
 
   document.title = title;
   if (dom.dynamicFavicon) {
-    dom.dynamicFavicon.setAttribute("href", buildDotFavicon(dotColor));
+    dom.dynamicFavicon.setAttribute("href", buildBrandFavicon(dotColor));
   }
 }
 
@@ -1536,7 +1681,7 @@ async function toggleMiniView() {
 
     const bezel = pipDoc.createElement("div");
     bezel.className = "pip-bezel";
-    const figurePre = pipDoc.createElement("pre");
+    const figurePre = pipDoc.createElement("div");
     figurePre.className = "pip-figure";
     figurePre.setAttribute("aria-hidden", "true");
     bezel.appendChild(figurePre);

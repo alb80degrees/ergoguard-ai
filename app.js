@@ -18,6 +18,8 @@ const CALIBRATION_FACE_MIN_SCORE = 0.45;
 const CALIBRATION_SHOULDER_MIN_SCORE = 0.35;
 const STABILITY_WINDOW = 5;
 const STABILITY_MAX_DELTA = 14;
+const HYSTERESIS_SWITCH_FRAMES = 4;
+const DRIFT_REPEAT_CHIME_MS = 10000;
 
 const APP_STATE = {
   IDLE: "IDLE",
@@ -34,7 +36,7 @@ const POSTURE_CLASSES = {
     badge: "\u2713 Aligned",
     tone: "ok",
     isDrift: false,
-    shortCue: "Aligned posture",
+    shortCue: "Aligned. Keep shoulders relaxed.",
     action: "Aligned posture. Keep your screen at eye level, shoulders relaxed, and feet flat."
   },
   "02_Forward_Head": {
@@ -42,7 +44,7 @@ const POSTURE_CLASSES = {
     badge: "\u25B2 Posture Drift",
     tone: "alert",
     isDrift: true,
-    shortCue: "Tuck chin back",
+    shortCue: "Tuck chin back 2 cm.",
     action: "Forward head detected. Gently tuck your chin back 2 cm, pull shoulders down, and raise your screen closer to eye level."
   },
   "03_Slouched_Back": {
@@ -50,7 +52,7 @@ const POSTURE_CLASSES = {
     badge: "\u25B2 Posture Drift",
     tone: "alert",
     isDrift: true,
-    shortCue: "Sit tall and reset shoulders",
+    shortCue: "Sit back and open your chest.",
     action: "Slouched back detected. Sit back against your chair, plant both feet flat, and hold a 10-second chest-opener stretch."
   },
   "04_Side_Lean": {
@@ -58,31 +60,61 @@ const POSTURE_CLASSES = {
     badge: "\u25B2 Posture Drift",
     tone: "alert",
     isDrift: true,
-    shortCue: "Balance weight on both hips",
+    shortCue: "Level both hips and elbows.",
     action: "Side lean detected. Uncross your legs, balance your weight evenly on both hips, and take weight off your resting elbow."
   }
 };
 
-function resolveCanonicalPostureKey(rawClassName) {
-  if (POSTURE_CLASSES[rawClassName]) {
-    return rawClassName;
+function normalizeClassName(rawName) {
+  const trimmed = String(rawName || "").trim();
+  if (POSTURE_CLASSES[trimmed]) {
+    return trimmed;
   }
-  const normalized = String(rawClassName || "").toLowerCase();
-  if (
-    normalized.includes("upright") ||
-    normalized.includes("natural") ||
-    normalized.includes("neutral")
-  ) {
+  if (trimmed.startsWith("01_")) {
     return "01_Upright_Natural";
   }
-  if (normalized.includes("forward") || normalized.includes("head")) {
+  if (trimmed.startsWith("02_")) {
     return "02_Forward_Head";
   }
-  if (normalized.includes("slouch")) {
+  if (trimmed.startsWith("03_")) {
     return "03_Slouched_Back";
   }
-  if (normalized.includes("side") || normalized.includes("lean")) {
+  if (trimmed.startsWith("04_")) {
     return "04_Side_Lean";
+  }
+
+  const lower = trimmed.toLowerCase();
+  if (lower.includes("upright") || lower.includes("natural") || lower.includes("neutral")) {
+    return "01_Upright_Natural";
+  }
+  if (lower.includes("forward") || lower.includes("head")) {
+    return "02_Forward_Head";
+  }
+  if (lower.includes("slouch")) {
+    return "03_Slouched_Back";
+  }
+  if (lower.includes("side") || lower.includes("lean")) {
+    return "04_Side_Lean";
+  }
+  return trimmed;
+}
+
+function normalizePredictions(predictions) {
+  if (!Array.isArray(predictions)) {
+    return [];
+  }
+  return predictions.map(function (pred) {
+    return {
+      className: normalizeClassName(pred.className),
+      probability: pred.probability
+    };
+  });
+}
+
+function resolveCanonicalPostureKey(rawClassName) {
+  const canonical = normalizeClassName(rawClassName);
+  if (POSTURE_CLASSES[canonical]) {
+    return canonical;
   }
   return "02_Forward_Head";
 }
@@ -182,7 +214,7 @@ const BLOCK_FIGURES = {
 
   "01_Upright_Natural": [UPRIGHT_FRAME_1, UPRIGHT_FRAME_2],
 
-  // Side view facing right (torso upwards): upright back and forearm, head jutting forward on an angled neck
+  // Side view facing right (torso upwards): straight back, hanging arm, head jutting forward on an angled neck
   "02_Forward_Head": [
     [
       "........................",
@@ -201,9 +233,9 @@ const BLOCK_FIGURES = {
       "....###.######..........",
       "....###.######..........",
       "....###.######..........",
-      "....################....",
-      "....################....",
-      ".....#########..........",
+      "....###.######..........",
+      "....###.######..........",
+      ".....##.######..........",
       ".....#########..........",
       ".....#########..........",
       ".....#########..........",
@@ -227,9 +259,9 @@ const BLOCK_FIGURES = {
       "....###.######..........",
       "....###.######..........",
       "....###.######..........",
-      "....################....",
-      "....################....",
-      ".....#########..........",
+      "....###.######..........",
+      "....###.######..........",
+      ".....##.######..........",
       ".....#########..........",
       ".....#########..........",
       ".....#########..........",
@@ -238,7 +270,7 @@ const BLOCK_FIGURES = {
     ]
   ],
 
-  // Side view facing right (torso upwards): curved C-shaped back, rolled shoulders, low forward head, resting forearm
+  // Side view facing right (torso upwards): curved C-shaped back, rolled shoulders, hanging arm, low forward head
   "03_Slouched_Back": [
     [
       "........................",
@@ -257,12 +289,12 @@ const BLOCK_FIGURES = {
       "...###.#######..........",
       "...###.#######..........",
       "...###.#######..........",
-      "....################....",
-      "....################....",
-      ".....###########........",
-      "......##########........",
-      "......##########........",
-      "......##########........",
+      "....###.######..........",
+      "....###.######..........",
+      ".....##.######..........",
+      "......########..........",
+      "......########..........",
+      "......########..........",
       "........................",
       "........................"
     ],
@@ -283,12 +315,12 @@ const BLOCK_FIGURES = {
       "...###.#######..........",
       "...###.#######..........",
       "...###.#######..........",
-      "....################....",
-      "....################....",
-      ".....###########........",
-      "......##########........",
-      "......##########........",
-      "......##########........",
+      "....###.######..........",
+      "....###.######..........",
+      ".....##.######..........",
+      "......########..........",
+      "......########..........",
+      "......########..........",
       "........................",
       "........................"
     ]
@@ -587,6 +619,7 @@ const state = {
   bgBusy: false,
 
   soundEnabled: true,
+  repeatChimeEnabled: true,
   audioCtx: null,
   theme: "light",
   reduceMotion: false,
@@ -608,17 +641,22 @@ const state = {
   isHoldingStill: false,
   keypointsReady: false,
 
-  // 5-frame moving average buffer
+  // 5-frame moving average buffer + live-only hysteresis state
   smoothingBuffer: [],
+  displayedPostureKey: null,
+  pendingSwitchKey: null,
+  pendingSwitchFrames: 0,
 
   // 10-second continuous poor posture drift tracking
   driftElapsedMs: 0,
   lastFrameTimestamp: null,
   driftChimeTriggered: false,
   driftAlertActive: false,
+  driftRepeatChimeIntervalId: null,
   currentPostureLabel: "Uncertain",
   currentPostureTone: "muted",
-  currentShortCue: "Sit tall to clear",
+  currentShortCue: "Center face and shoulders.",
+  currentConfidencePct: null,
 
   // Session upright summary metrics
   sessionActiveMs: 0,
@@ -659,6 +697,7 @@ const dom = {
   themeDarkBtn: document.getElementById("theme-dark-btn"),
   settingReduceMotion: document.getElementById("setting-reduce-motion"),
   settingAudio: document.getElementById("setting-audio"),
+  settingRepeatChime: document.getElementById("setting-repeat-chime"),
   settingNotifications: document.getElementById("setting-notifications"),
   settingNotifStatus: document.getElementById("setting-notif-status"),
   settingMirror: document.getElementById("setting-mirror"),
@@ -700,6 +739,8 @@ const dom = {
   figureStage: document.getElementById("figure-stage"),
 
   calibrationPanel: document.getElementById("calibration-panel"),
+  calStep1: document.getElementById("cal-step-1"),
+  calStep2: document.getElementById("cal-step-2"),
   readyFaceBadge: document.getElementById("ready-face-badge"),
   readyShouldersBadge: document.getElementById("ready-shoulders-badge"),
   readyStillBadge: document.getElementById("ready-still-badge"),
@@ -708,6 +749,7 @@ const dom = {
   calibrationBarFill: document.getElementById("calibration-bar-fill"),
   captureBaselineBtn: document.getElementById("capture-baseline-btn"),
   cancelCalibrationBtn: document.getElementById("cancel-calibration-btn"),
+  calibrationWaitingNote: document.getElementById("calibration-waiting-note"),
 
   monitoringPanel: document.getElementById("monitoring-panel"),
   readoutBlock: document.getElementById("readout-block"),
@@ -726,6 +768,7 @@ const dom = {
   driftSubnote: document.getElementById("drift-subnote"),
 
   breakTimerValue: document.getElementById("break-timer-value"),
+  breakRunningBadge: document.getElementById("break-running-badge"),
   breakStartBtn: document.getElementById("break-start-btn"),
   breakPauseBtn: document.getElementById("break-pause-btn"),
   breakResetBtn: document.getElementById("break-reset-btn"),
@@ -738,6 +781,7 @@ const dom = {
 
   geoDebugReadout: document.getElementById("geo-debug-readout"),
   evalFileInput: document.getElementById("eval-file-input"),
+  evalMirrorCheckbox: document.getElementById("eval-mirror-checkbox"),
   evalRunBtn: document.getElementById("eval-run-btn"),
   evalDownloadBtn: document.getElementById("eval-download-btn"),
   evalStatusText: document.getElementById("eval-status-text"),
@@ -753,7 +797,8 @@ const STORAGE_KEYS = {
   THEME: "ergoguard_theme",
   REDUCE_MOTION: "ergoguard_reduce_motion",
   MIRROR: "ergoguard_mirror",
-  SOUND: "ergoguard_sound"
+  SOUND: "ergoguard_sound",
+  REPEAT_CHIME: "ergoguard_repeat_chime"
 };
 
 function applyThemeAndMotion() {
@@ -817,6 +862,9 @@ function syncAudioMirrorControls() {
   dom.soundToggleBtn.setAttribute("aria-pressed", String(state.soundEnabled));
   setButtonLabel(dom.soundToggleBtn, state.soundEnabled ? "Audio: On" : "Audio: Off");
   dom.settingAudio.setAttribute("aria-checked", String(state.soundEnabled));
+  if (dom.settingRepeatChime) {
+    dom.settingRepeatChime.setAttribute("aria-checked", String(state.repeatChimeEnabled));
+  }
 }
 
 function loadPreferences() {
@@ -849,6 +897,10 @@ function loadPreferences() {
     if (savedSound === "true" || savedSound === "false") {
       state.soundEnabled = savedSound === "true";
     }
+    const savedRepeatChime = window.localStorage.getItem(STORAGE_KEYS.REPEAT_CHIME);
+    if (savedRepeatChime === "true" || savedRepeatChime === "false") {
+      state.repeatChimeEnabled = savedRepeatChime === "true";
+    }
   } catch (e) {
     // Ignore storage access errors in private browsing or restricted contexts
   }
@@ -862,6 +914,7 @@ function savePreferences() {
     window.localStorage.setItem(STORAGE_KEYS.REDUCE_MOTION, String(state.reduceMotion));
     window.localStorage.setItem(STORAGE_KEYS.MIRROR, String(state.mirrorCamera));
     window.localStorage.setItem(STORAGE_KEYS.SOUND, String(state.soundEnabled));
+    window.localStorage.setItem(STORAGE_KEYS.REPEAT_CHIME, String(state.repeatChimeEnabled));
   } catch (e) {
     // Ignore storage write errors
   }
@@ -1003,6 +1056,9 @@ function initApp() {
   dom.themeDarkBtn.addEventListener("click", function () { setTheme("dark"); });
   dom.settingReduceMotion.addEventListener("click", toggleReduceMotion);
   dom.settingAudio.addEventListener("click", toggleSoundAlerts);
+  if (dom.settingRepeatChime) {
+    dom.settingRepeatChime.addEventListener("click", toggleRepeatChime);
+  }
   dom.settingNotifications.addEventListener("click", toggleNotifications);
   dom.settingMirror.addEventListener("click", toggleMirrorCamera);
 
@@ -1383,14 +1439,48 @@ function playToneSequence(notes, stepSec, durationSec, peakGain) {
   });
 }
 
-// Distinct 2-tone ergonomic posture drift chime (D5 -> A4, separated by 140ms)
+// Distinct 3-note rising-falling ergonomic posture drift chime (E5 -> A5 -> D5)
 function playDriftChime() {
-  playToneSequence([587.33, 440.0], 0.14, 0.34, 0.09);
+  playToneSequence([659.25, 880.0, 587.33], 0.13, 0.34, 0.17);
+}
+
+function stopDriftRepeatChime() {
+  if (state.driftRepeatChimeIntervalId !== null) {
+    window.clearInterval(state.driftRepeatChimeIntervalId);
+    state.driftRepeatChimeIntervalId = null;
+  }
+}
+
+function startDriftRepeatChime() {
+  stopDriftRepeatChime();
+  if (
+    !state.repeatChimeEnabled ||
+    !state.soundEnabled ||
+    !state.driftAlertActive ||
+    state.appState !== APP_STATE.MONITORING ||
+    state.isPaused
+  ) {
+    return;
+  }
+
+  state.driftRepeatChimeIntervalId = window.setInterval(function () {
+    if (
+      !state.repeatChimeEnabled ||
+      !state.soundEnabled ||
+      !state.driftAlertActive ||
+      state.appState !== APP_STATE.MONITORING ||
+      state.isPaused
+    ) {
+      stopDriftRepeatChime();
+      return;
+    }
+    playDriftChime();
+  }, DRIFT_REPEAT_CHIME_MS);
 }
 
 // Distinct gentle 3-note rising chime for 20-20-20 micro-breaks (C5 -> E5 -> G5)
 function playBreakChime() {
-  playToneSequence([523.25, 659.25, 783.99], 0.13, 0.36, 0.08);
+  playToneSequence([523.25, 659.25, 783.99], 0.13, 0.36, 0.11);
 }
 
 function toggleSoundAlerts() {
@@ -1400,6 +1490,22 @@ function toggleSoundAlerts() {
   syncMiniView();
   if (state.soundEnabled) {
     unlockAudioContext();
+    if (state.driftAlertActive && state.appState === APP_STATE.MONITORING && !state.isPaused) {
+      startDriftRepeatChime();
+    }
+  } else {
+    stopDriftRepeatChime();
+  }
+}
+
+function toggleRepeatChime() {
+  state.repeatChimeEnabled = !state.repeatChimeEnabled;
+  syncAudioMirrorControls();
+  savePreferences();
+  if (state.repeatChimeEnabled && state.soundEnabled && state.driftAlertActive && !state.isPaused) {
+    startDriftRepeatChime();
+  } else {
+    stopDriftRepeatChime();
   }
 }
 
@@ -1423,6 +1529,7 @@ function togglePauseSession() {
   state.isPaused = !state.isPaused;
   if (state.isPaused) {
     stopBackgroundLoop();
+    stopDriftRepeatChime();
     pauseBreakTimer();
     blockCompanion.pauseAll();
   } else {
@@ -1660,8 +1767,8 @@ async function toggleMiniView() {
 
   try {
     const pipWin = await window.documentPictureInPicture.requestWindow({
-      width: 268,
-      height: 156
+      width: 332,
+      height: 216
     });
 
     const pipDoc = pipWin.document;
@@ -1676,6 +1783,38 @@ async function toggleMiniView() {
     const shell = pipDoc.createElement("div");
     shell.className = "pip-shell";
 
+    // Row 1: Micro Header (Status dot + ErgoGuard AI | Confidence + 20-20-20 break timer)
+    const headerRow = pipDoc.createElement("div");
+    headerRow.className = "pip-header";
+
+    const brandGroup = pipDoc.createElement("div");
+    brandGroup.className = "pip-brand";
+    const statusDot = pipDoc.createElement("span");
+    statusDot.className = "pip-status-dot state-muted";
+    statusDot.setAttribute("aria-hidden", "true");
+    const brandName = pipDoc.createElement("span");
+    brandName.className = "pip-brand-name";
+    brandName.textContent = "ErgoGuard AI";
+    brandGroup.appendChild(statusDot);
+    brandGroup.appendChild(brandName);
+
+    const telemetryGroup = pipDoc.createElement("div");
+    telemetryGroup.className = "pip-telemetry";
+    const confPill = pipDoc.createElement("span");
+    confPill.className = "pip-pill mono-data";
+    confPill.textContent = "--";
+    confPill.setAttribute("title", "Live confidence");
+    const breakPill = pipDoc.createElement("span");
+    breakPill.className = "pip-pill pip-break-pill mono-data";
+    breakPill.textContent = "20:00";
+    breakPill.setAttribute("title", "20-20-20 break timer");
+    telemetryGroup.appendChild(confPill);
+    telemetryGroup.appendChild(breakPill);
+
+    headerRow.appendChild(brandGroup);
+    headerRow.appendChild(telemetryGroup);
+
+    // Row 2: Main Instrument Body (84x84 dark terminal + Posture / Micro-Cue / Drift)
     const mainRow = pipDoc.createElement("div");
     mainRow.className = "pip-main";
 
@@ -1707,7 +1846,9 @@ async function toggleMiniView() {
     const cueEl = pipDoc.createElement("p");
     cueEl.className = "pip-cue";
     cueEl.textContent = state.currentShortCue;
-    cueEl.hidden = true;
+
+    const driftBlock = pipDoc.createElement("div");
+    driftBlock.className = "pip-drift-block";
 
     const driftRow = pipDoc.createElement("div");
     driftRow.className = "pip-drift-row";
@@ -1725,24 +1866,46 @@ async function toggleMiniView() {
     driftFill.className = "pip-drift-fill";
     driftTrack.appendChild(driftFill);
 
+    driftBlock.appendChild(driftRow);
+    driftBlock.appendChild(driftTrack);
+
     infoCol.appendChild(titleRow);
     infoCol.appendChild(cueEl);
-    infoCol.appendChild(driftRow);
-    infoCol.appendChild(driftTrack);
+    infoCol.appendChild(driftBlock);
 
     mainRow.appendChild(bezel);
     mainRow.appendChild(infoCol);
 
+    // Row 3: Compact Footer Bar (Audio toggle + 20-20-20 Play/Pause | Return to tab)
     const controlsRow = pipDoc.createElement("div");
     controlsRow.className = "pip-controls";
+
+    const leftControls = pipDoc.createElement("div");
+    leftControls.className = "pip-controls-left";
 
     const muteBtn = pipDoc.createElement("button");
     muteBtn.type = "button";
     muteBtn.className = "pip-btn";
-    muteBtn.textContent = state.soundEnabled ? "Mute" : "Unmute";
+    muteBtn.textContent = state.soundEnabled ? "Audio: On" : "Audio: Off";
     muteBtn.addEventListener("click", function () {
       toggleSoundAlerts();
     });
+
+    const breakToggleBtn = pipDoc.createElement("button");
+    breakToggleBtn.type = "button";
+    breakToggleBtn.className = "pip-btn pip-btn-icon";
+    breakToggleBtn.setAttribute("aria-label", "Start 20-20-20 break timer");
+    breakToggleBtn.setAttribute("title", "Start 20-20-20 break timer");
+    breakToggleBtn.addEventListener("click", function () {
+      if (state.breakRunning) {
+        pauseBreakTimer();
+      } else {
+        startBreakTimer();
+      }
+    });
+
+    leftControls.appendChild(muteBtn);
+    leftControls.appendChild(breakToggleBtn);
 
     const returnBtn = pipDoc.createElement("button");
     returnBtn.type = "button";
@@ -1753,9 +1916,10 @@ async function toggleMiniView() {
       closeMiniView();
     });
 
-    controlsRow.appendChild(muteBtn);
+    controlsRow.appendChild(leftControls);
     controlsRow.appendChild(returnBtn);
 
+    shell.appendChild(headerRow);
     shell.appendChild(mainRow);
     shell.appendChild(controlsRow);
     pipDoc.body.appendChild(shell);
@@ -1763,13 +1927,17 @@ async function toggleMiniView() {
     state.pipWindow = pipWin;
     state.pipRefs = {
       shell: shell,
+      statusDot: statusDot,
+      confPill: confPill,
+      breakPill: breakPill,
       figurePre: figurePre,
       postureEl: postureEl,
       alertTag: alertTag,
       cueEl: cueEl,
       driftValue: driftValue,
       driftFill: driftFill,
-      muteBtn: muteBtn
+      muteBtn: muteBtn,
+      breakToggleBtn: breakToggleBtn
     };
 
     setButtonLabel(dom.pipToggleBtn, "Close mini view");
@@ -1803,14 +1971,35 @@ function closeMiniView() {
   }
 }
 
+const PIP_PLAY_ICON_SVG =
+  '<svg width="11" height="11" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true"><path d="M3 2.2v7.6L10 6 3 2.2z"/></svg>';
+const PIP_PAUSE_ICON_SVG =
+  '<svg width="11" height="11" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true"><rect x="2.5" y="2.2" width="2.5" height="7.6" rx="0.5"/><rect x="7" y="2.2" width="2.5" height="7.6" rx="0.5"/></svg>';
+
 function syncMiniView() {
   if (!state.pipRefs) {
     return;
   }
 
   const refs = state.pipRefs;
+  const isAlert = state.driftAlertActive;
+
+  refs.shell.classList.toggle("drift-alert-active", isAlert);
+  refs.statusDot.className = "pip-status-dot state-" + state.currentPostureTone;
+  refs.confPill.textContent =
+    typeof state.currentConfidencePct === "number" ? state.currentConfidencePct + "%" : "--";
+
+  const breakMins = Math.floor(state.breakRemainingSec / 60);
+  const breakSecs = state.breakRemainingSec % 60;
+  refs.breakPill.textContent =
+    String(breakMins).padStart(2, "0") + ":" + String(breakSecs).padStart(2, "0");
+  refs.breakPill.classList.toggle("is-running", state.breakRunning && !state.breakAlertActive);
+  refs.breakPill.classList.toggle("is-alert", state.breakAlertActive);
+
   refs.postureEl.textContent = state.currentPostureLabel;
   refs.postureEl.className = "pip-posture state-" + state.currentPostureTone;
+  refs.alertTag.hidden = !isAlert;
+  refs.cueEl.textContent = state.currentShortCue;
 
   const targetSec = CONFIG.DRIFT_ALERT_SECONDS;
   const currentSec = Math.min(targetSec, Math.floor(state.driftElapsedMs / 1000));
@@ -1819,12 +2008,13 @@ function syncMiniView() {
     String(currentSec).padStart(2, "0") + "s / " + String(targetSec).padStart(2, "0") + "s";
   refs.driftFill.style.width = pct.toFixed(1) + "%";
 
-  const isAlert = state.driftAlertActive;
-  refs.shell.classList.toggle("drift-alert-active", isAlert);
-  refs.alertTag.hidden = !isAlert;
-  refs.cueEl.hidden = !isAlert;
-  refs.cueEl.textContent = state.currentShortCue;
-  refs.muteBtn.textContent = state.soundEnabled ? "Mute" : "Unmute";
+  refs.muteBtn.textContent = state.soundEnabled ? "Audio: On" : "Audio: Off";
+  refs.breakToggleBtn.innerHTML = state.breakRunning ? PIP_PAUSE_ICON_SVG : PIP_PLAY_ICON_SVG;
+  const breakActionLabel = state.breakRunning
+    ? "Pause 20-20-20 break timer"
+    : "Start 20-20-20 break timer";
+  refs.breakToggleBtn.setAttribute("aria-label", breakActionLabel);
+  refs.breakToggleBtn.setAttribute("title", breakActionLabel);
 }
 
 // ============================================================================
@@ -1962,6 +2152,10 @@ async function beginCalibration() {
   state.isHoldingStill = false;
   state.keypointsReady = false;
   state.smoothingBuffer = [];
+  state.displayedPostureKey = null;
+  state.pendingSwitchKey = null;
+  state.pendingSwitchFrames = 0;
+  state.currentConfidencePct = null;
   resetDriftState();
   resetBreakTimer();
   updateTelemetryRibbon(null, null);
@@ -2084,6 +2278,10 @@ function enterMonitoring() {
   state.isCapturingBaseline = false;
   state.calibrationSamples = [];
   state.smoothingBuffer = [];
+  state.displayedPostureKey = null;
+  state.pendingSwitchKey = null;
+  state.pendingSwitchFrames = 0;
+  state.currentConfidencePct = null;
   resetDriftState();
   state.lastFrameTimestamp = performance.now();
 
@@ -2132,6 +2330,10 @@ function enterRecalibration() {
   state.isHoldingStill = false;
   state.keypointsReady = false;
   state.smoothingBuffer = [];
+  state.displayedPostureKey = null;
+  state.pendingSwitchKey = null;
+  state.pendingSwitchFrames = 0;
+  state.currentConfidencePct = null;
   resetDriftState();
   pauseBreakTimer();
 
@@ -2158,6 +2360,10 @@ function enterErrorState(title, detail) {
   state.isHoldingStill = false;
   state.keypointsReady = false;
   state.smoothingBuffer = [];
+  state.displayedPostureKey = null;
+  state.pendingSwitchKey = null;
+  state.pendingSwitchFrames = 0;
+  state.currentConfidencePct = null;
   resetDriftState();
   updateTelemetryRibbon(null, null);
   updateGeoDebugReadout(null, null);
@@ -2184,6 +2390,10 @@ function stopSessionToIdle() {
   state.isHoldingStill = false;
   state.keypointsReady = false;
   state.smoothingBuffer = [];
+  state.displayedPostureKey = null;
+  state.pendingSwitchKey = null;
+  state.pendingSwitchFrames = 0;
+  state.currentConfidencePct = null;
   state.lastFrameTimestamp = null;
 
   resetDriftState();
@@ -2425,6 +2635,15 @@ function computeTrimmedMean(values) {
 }
 
 function updateCalibrationControlsUI(waitingForPose) {
+  const isCapturingPhase =
+    state.calibrationPhase === "countdown" || state.calibrationPhase === "capturing";
+  if (dom.calStep1) {
+    dom.calStep1.classList.toggle("is-current", !isCapturingPhase);
+  }
+  if (dom.calStep2) {
+    dom.calStep2.classList.toggle("is-current", isCapturingPhase);
+  }
+
   if (state.calibrationPhase === "countdown") {
     dom.captureBaselineBtn.disabled = true;
     dom.captureBaselineBtn.textContent = "Hold still...";
@@ -2432,6 +2651,9 @@ function updateCalibrationControlsUI(waitingForPose) {
     dom.calibrationProgress.textContent =
       "Sit tall, hands off mouse... " + Math.max(1, state.calibrationCountdownSec);
     dom.calibrationBarFill.style.width = "0%";
+    if (dom.calibrationWaitingNote) {
+      dom.calibrationWaitingNote.hidden = true;
+    }
   } else if (state.calibrationPhase === "capturing") {
     const count = state.calibrationSamples.length;
     const pct = Math.min(100, Math.round((count / CALIBRATION_TARGET_FRAMES) * 100));
@@ -2442,11 +2664,17 @@ function updateCalibrationControlsUI(waitingForPose) {
       ? "Waiting for clear view... " + count + "/" + CALIBRATION_TARGET_FRAMES
       : "Capturing baseline... " + count + "/" + CALIBRATION_TARGET_FRAMES;
     dom.calibrationBarFill.style.width = pct + "%";
+    if (dom.calibrationWaitingNote) {
+      dom.calibrationWaitingNote.hidden = true;
+    }
   } else {
     dom.captureBaselineBtn.disabled = !state.webcamReady || !state.keypointsReady;
     dom.captureBaselineBtn.textContent = "Capture upright baseline";
     dom.calibrationProgressBlock.hidden = true;
     dom.calibrationBarFill.style.width = "0%";
+    if (dom.calibrationWaitingNote) {
+      dom.calibrationWaitingNote.hidden = false;
+    }
   }
 }
 
@@ -2544,48 +2772,57 @@ function applyGeometricAssist(smoothedProbs, pose, canvasWidth, canvasHeight, ca
     const tiltDelta = shoulderTiltRatio - calibration.baseShoulderTiltRatio;
 
     let geoProbs;
-    // 1. Side Lean (04_Side_Lean)
-    if (shoulderTiltRatio > 0.14 || tiltDelta > 0.10) {
+    // 1. Side Lean (04_Side_Lean) - relative to calibrated baseline to avoid 45-degree perspective bias
+    if (tiltDelta > 0.10 || shoulderTiltRatio > 0.24) {
       geoProbs = {
-        "01_Upright_Natural": 0.03,
-        "02_Forward_Head": 0.03,
-        "03_Slouched_Back": 0.04,
-        "04_Side_Lean": 0.90
+        "01_Upright_Natural": 0.02,
+        "02_Forward_Head": 0.02,
+        "03_Slouched_Back": 0.02,
+        "04_Side_Lean": 0.94
       };
     }
-    // 2. Slouched Back (03_Slouched_Back)
-    else if (neckCollapse > 0.20) {
+    // 2. Forward Head (02_Forward_Head) - clear forward lean without deep neck collapse
+    else if (faceScale > 1.15 && neckCollapse < 0.28) {
       geoProbs = {
-        "01_Upright_Natural": 0.03,
-        "02_Forward_Head": 0.05,
-        "03_Slouched_Back": 0.89,
-        "04_Side_Lean": 0.03
+        "01_Upright_Natural": 0.02,
+        "02_Forward_Head": 0.94,
+        "03_Slouched_Back": 0.02,
+        "04_Side_Lean": 0.02
       };
     }
-    // 3. Forward Head (02_Forward_Head)
-    else if (faceScale > 1.12 && neckCollapse <= 0.20) {
+    // 3. Slouched Back (03_Slouched_Back)
+    else if (neckCollapse > 0.15) {
       geoProbs = {
-        "01_Upright_Natural": 0.03,
-        "02_Forward_Head": 0.89,
-        "03_Slouched_Back": 0.05,
-        "04_Side_Lean": 0.03
+        "01_Upright_Natural": 0.02,
+        "02_Forward_Head": 0.02,
+        "03_Slouched_Back": 0.94,
+        "04_Side_Lean": 0.02
       };
     }
-    // 4. Upright Natural (01_Upright_Natural) inside calibrated upright envelope
+    // 4. Forward Head (02_Forward_Head) - mild fallback
+    else if (faceScale > 1.12) {
+      geoProbs = {
+        "01_Upright_Natural": 0.02,
+        "02_Forward_Head": 0.94,
+        "03_Slouched_Back": 0.02,
+        "04_Side_Lean": 0.02
+      };
+    }
+    // 5. Upright Natural (01_Upright_Natural) inside calibrated upright envelope
     else {
       geoProbs = {
-        "01_Upright_Natural": 0.92,
-        "02_Forward_Head": 0.03,
-        "03_Slouched_Back": 0.03,
+        "01_Upright_Natural": 0.94,
+        "02_Forward_Head": 0.02,
+        "03_Slouched_Back": 0.02,
         "04_Side_Lean": 0.02
       };
     }
 
-    // Decisive calibrated fusion (0.85 geometric target + 0.15 smoothed TM probabilities)
+    // Decisive calibrated fusion (0.80 geometric target + 0.20 smoothed TM probabilities)
     for (let i = 0; i < adjusted.length; i++) {
       const canonical = resolveCanonicalPostureKey(adjusted[i].className);
       const targetGeo = typeof geoProbs[canonical] === "number" ? geoProbs[canonical] : 0.03;
-      adjusted[i].probability = 0.85 * targetGeo + 0.15 * adjusted[i].probability;
+      adjusted[i].probability = 0.80 * targetGeo + 0.20 * adjusted[i].probability;
     }
   } else {
     // Uncalibrated scale-invariant fallback used by batch CSV evaluation
@@ -2727,20 +2964,75 @@ async function webcamLoop(timestamp, token) {
 }
 
 function prepareInputFrame() {
-  const w = dom.webcamCanvas.width;
-  const h = dom.webcamCanvas.height;
-  const bufCtx = state.frameBufferCanvas.getContext("2d");
+  const video = state.webcam && state.webcam.webcam;
+  const hasNativeVideo = Boolean(video && video.videoWidth > 0 && video.videoHeight > 0);
 
+  let targetW = 480;
+  let targetH = 360;
+  if (hasNativeVideo) {
+    targetH = Math.max(240, Math.min(480, Math.round((targetW * video.videoHeight) / video.videoWidth)));
+  }
+
+  if (dom.webcamCanvas.width !== targetW || dom.webcamCanvas.height !== targetH) {
+    dom.webcamCanvas.width = targetW;
+    dom.webcamCanvas.height = targetH;
+  }
+  if (state.frameBufferCanvas.width !== targetW || state.frameBufferCanvas.height !== targetH) {
+    state.frameBufferCanvas.width = targetW;
+    state.frameBufferCanvas.height = targetH;
+  }
+
+  const bufCtx = state.frameBufferCanvas.getContext("2d");
   bufCtx.save();
-  bufCtx.clearRect(0, 0, w, h);
+  bufCtx.clearRect(0, 0, targetW, targetH);
   if (state.mirrorCamera) {
-    bufCtx.translate(w, 0);
+    bufCtx.translate(targetW, 0);
     bufCtx.scale(-1, 1);
   }
-  bufCtx.drawImage(state.webcam.canvas, 0, 0, w, h);
+  // Draw full uncropped native video stream when available so both shoulders stay inside the frame
+  bufCtx.drawImage(hasNativeVideo ? video : state.webcam.canvas, 0, 0, targetW, targetH);
   bufCtx.restore();
 
   return state.frameBufferCanvas;
+}
+
+function applyLiveSwitchHysteresis(bestPrediction, isUncertain) {
+  if (isUncertain) {
+    state.displayedPostureKey = null;
+    state.pendingSwitchKey = null;
+    state.pendingSwitchFrames = 0;
+    return bestPrediction;
+  }
+
+  const candidateKey = resolveCanonicalPostureKey(bestPrediction.className);
+  const currentKey = state.displayedPostureKey;
+  const isForwardSlouchSwitch =
+    (currentKey === "02_Forward_Head" && candidateKey === "03_Slouched_Back") ||
+    (currentKey === "03_Slouched_Back" && candidateKey === "02_Forward_Head");
+
+  if (isForwardSlouchSwitch) {
+    if (state.pendingSwitchKey === candidateKey) {
+      state.pendingSwitchFrames += 1;
+    } else {
+      state.pendingSwitchKey = candidateKey;
+      state.pendingSwitchFrames = 1;
+    }
+
+    if (state.pendingSwitchFrames < HYSTERESIS_SWITCH_FRAMES) {
+      return {
+        className: currentKey,
+        probability: bestPrediction.probability
+      };
+    }
+  }
+
+  state.displayedPostureKey = candidateKey;
+  state.pendingSwitchKey = null;
+  state.pendingSwitchFrames = 0;
+  return {
+    className: candidateKey,
+    probability: bestPrediction.probability
+  };
 }
 
 async function processLiveFrame(deltaMs, token) {
@@ -2770,10 +3062,21 @@ async function processLiveFrame(deltaMs, token) {
   }
 
   const liveMetrics = extractPoseMetrics(pose);
+  const visOk = Boolean(liveMetrics);
   updateTelemetryRibbon(liveMetrics, state.calibration);
   updateGeoDebugReadout(pose, state.calibration);
 
-  const rawPredictions = await state.model.predict(posenetOutput);
+  // Live-only strict visibility gate: if camera is covered or user stepped away, lock cleanly to Uncertain
+  if (!visOk) {
+    const uncertainPred = { className: "Uncertain", probability: 0 };
+    applyLiveSwitchHysteresis(uncertainPred, true);
+    updateMonitoringUI(uncertainPred, true);
+    updateDriftState(uncertainPred, true, deltaMs);
+    updateSessionSummary(uncertainPred, true, deltaMs);
+    return;
+  }
+
+  const rawPredictions = normalizePredictions(await state.model.predict(posenetOutput));
   if (token !== state.sessionToken || state.appState !== APP_STATE.MONITORING || state.isPaused) {
     return;
   }
@@ -2794,20 +3097,12 @@ async function processLiveFrame(deltaMs, token) {
     }
   }
 
-  const hasVisibleKeypoints = Boolean(
-    pose &&
-      Array.isArray(pose.keypoints) &&
-      pose.keypoints.some(function (kp) {
-        return kp.score >= 0.25;
-      })
-  );
+  const isUncertain = bestPrediction.probability < CONFIG.CONFIDENCE_THRESHOLD;
+  const stablePrediction = applyLiveSwitchHysteresis(bestPrediction, isUncertain);
 
-  const isUncertain =
-    !hasVisibleKeypoints || bestPrediction.probability < CONFIG.CONFIDENCE_THRESHOLD;
-
-  updateMonitoringUI(bestPrediction, isUncertain);
-  updateDriftState(bestPrediction, isUncertain, deltaMs);
-  updateSessionSummary(bestPrediction, isUncertain, deltaMs);
+  updateMonitoringUI(stablePrediction, isUncertain);
+  updateDriftState(stablePrediction, isUncertain, deltaMs);
+  updateSessionSummary(stablePrediction, isUncertain, deltaMs);
 }
 
 function getSmoothedPredictions(rawPredictions) {
@@ -2863,6 +3158,7 @@ function drawPoseOverlay(sourceCanvas, pose) {
 // ============================================================================
 function updateMonitoringUI(bestPrediction, isUncertain) {
   const pct = Math.round(Math.max(0, Math.min(1, bestPrediction.probability)) * 100);
+  state.currentConfidencePct = pct;
   dom.confidenceLabel.textContent = pct + "% Confidence";
   dom.confidenceFill.style.width = pct + "%";
   dom.confidenceMarker.style.left = pct + "%";
@@ -2871,7 +3167,7 @@ function updateMonitoringUI(bestPrediction, isUncertain) {
   if (isUncertain) {
     state.currentPostureLabel = "Uncertain";
     state.currentPostureTone = "muted";
-    state.currentShortCue = "Center your upper body";
+    state.currentShortCue = "Center face and shoulders.";
     dom.postureReadout.textContent = "Uncertain";
     dom.postureReadout.className = "posture-readout state-muted";
     dom.postureStatusBadge.textContent = "Low confidence";
@@ -2907,6 +3203,7 @@ function updateMonitoringUI(bestPrediction, isUncertain) {
 // 10-Second Continuous Posture Drift Timer (MONITORING Only)
 // ============================================================================
 function resetDriftState() {
+  stopDriftRepeatChime();
   state.driftElapsedMs = 0;
   state.driftChimeTriggered = false;
   state.driftAlertActive = false;
@@ -2919,6 +3216,7 @@ function updateDriftState(bestPrediction, isUncertain, deltaMs) {
   }
 
   if (isUncertain) {
+    stopDriftRepeatChime();
     updateDriftUI(state.driftElapsedMs, true);
     return;
   }
@@ -2927,6 +3225,7 @@ function updateDriftState(bestPrediction, isUncertain, deltaMs) {
   const targetMs = CONFIG.DRIFT_ALERT_SECONDS * 1000;
 
   if (!meta.isDrift) {
+    stopDriftRepeatChime();
     state.driftElapsedMs = 0;
     state.driftChimeTriggered = false;
     state.driftAlertActive = false;
@@ -2936,7 +3235,12 @@ function updateDriftState(bestPrediction, isUncertain, deltaMs) {
       state.driftChimeTriggered = true;
       state.driftAlertActive = true;
       playDriftChime();
+      startDriftRepeatChime();
       firePostureNotification(meta.label, meta.action);
+    } else if (state.driftElapsedMs >= targetMs && state.driftRepeatChimeIntervalId === null) {
+      // Resume repeat chime cleanly if recovering from Uncertain while still at 10s drift
+      state.driftAlertActive = true;
+      startDriftRepeatChime();
     }
   }
 
@@ -3063,6 +3367,10 @@ function resetBreakTimer() {
 function syncBreakButtons() {
   dom.breakStartBtn.disabled = state.breakRunning;
   dom.breakPauseBtn.disabled = !state.breakRunning;
+  if (dom.breakRunningBadge) {
+    dom.breakRunningBadge.hidden = !state.breakRunning;
+  }
+  syncMiniView();
 }
 
 function updateBreakTimerUI() {
@@ -3075,6 +3383,7 @@ function updateBreakTimerUI() {
     const minsLeft = Math.max(1, Math.ceil(state.breakRemainingSec / 60));
     dom.breakSubnote.textContent = "Next 20s micro-break in " + minsLeft + " min";
   }
+  syncMiniView();
 }
 
 // ============================================================================
@@ -3103,6 +3412,61 @@ function handleEvalFileSelection(event) {
   dom.evalStatusText.textContent = files.length + " image(s) ready for evaluation.";
 }
 
+const KNOWN_EVAL_MEMBERS = ["alvin", "basbas", "laurence", "neil", "revo"];
+
+function parseEvalFilenameMeta(filename) {
+  const name = String(filename || "").trim();
+  const actualClass = normalizeClassName(name);
+  const resolvedActual = POSTURE_CLASSES[actualClass] ? actualClass : "Unknown";
+
+  const lower = name.toLowerCase();
+  let member = "unknown";
+  for (let i = 0; i < KNOWN_EVAL_MEMBERS.length; i++) {
+    if (lower.includes(KNOWN_EVAL_MEMBERS[i])) {
+      member = KNOWN_EVAL_MEMBERS[i];
+      break;
+    }
+  }
+
+  return {
+    actual_class: resolvedActual,
+    member: member
+  };
+}
+
+function getPredictionTop(predictions) {
+  let top = predictions[0] || { className: "Unknown", probability: 0 };
+  for (let i = 1; i < predictions.length; i++) {
+    if (predictions[i].probability > top.probability) {
+      top = predictions[i];
+    }
+  }
+  return {
+    className: normalizeClassName(top.className),
+    probability: Number(top.probability || 0)
+  };
+}
+
+function getClassProbability(predictions, canonicalKey) {
+  for (let i = 0; i < predictions.length; i++) {
+    if (normalizeClassName(predictions[i].className) === canonicalKey) {
+      return Number(predictions[i].probability || 0);
+    }
+  }
+  return 0;
+}
+
+function computeSimpleMean(values) {
+  if (!values || values.length === 0) {
+    return 0;
+  }
+  let sum = 0;
+  for (let i = 0; i < values.length; i++) {
+    sum += values[i];
+  }
+  return sum / values.length;
+}
+
 async function runBatchEvaluation() {
   if (state.evalFiles.length === 0) {
     return;
@@ -3119,52 +3483,142 @@ async function runBatchEvaluation() {
     dom.evalStatusText.textContent = "Loading pose model...";
     const model = await ensureModelLoaded();
 
+    const EVAL_SIZE = 200;
     const offscreenCanvas = document.createElement("canvas");
+    offscreenCanvas.width = EVAL_SIZE;
+    offscreenCanvas.height = EVAL_SIZE;
     const offscreenCtx = offscreenCanvas.getContext("2d");
 
+    const flipHorizontal = Boolean(
+      dom.evalMirrorCheckbox && dom.evalMirrorCheckbox.checked
+    );
+
+    // Pass 1: 200x200 aspect-fit letterboxing, PoseNet metric extraction, and Raw TM probabilities
+    const pass1Items = [];
     for (let i = 0; i < state.evalFiles.length; i++) {
       const file = state.evalFiles[i];
       dom.evalStatusText.textContent =
-        "Evaluating " + (i + 1) + " of " + state.evalFiles.length + ": " + file.name;
+        "Pass 1/2 (" + (i + 1) + " of " + state.evalFiles.length + "): " + file.name;
 
       const img = await loadImageFromFile(file);
       const imgWidth = img.naturalWidth || img.width;
       const imgHeight = img.naturalHeight || img.height;
-      offscreenCanvas.width = imgWidth;
-      offscreenCanvas.height = imgHeight;
-      offscreenCtx.clearRect(0, 0, imgWidth, imgHeight);
-      offscreenCtx.drawImage(img, 0, 0);
+      const scale = Math.min(EVAL_SIZE / imgWidth, EVAL_SIZE / imgHeight);
+      const drawW = imgWidth * scale;
+      const drawH = imgHeight * scale;
+      const dx = (EVAL_SIZE - drawW) / 2;
+      const dy = (EVAL_SIZE - drawH) / 2;
 
-      const { pose, posenetOutput } = await model.estimatePose(offscreenCanvas);
-      const rawPredictions = await model.predict(posenetOutput);
-
-      const assistedPredictions = applyGeometricAssist(
-        rawPredictions,
-        pose,
+      offscreenCtx.fillStyle = "#000000";
+      offscreenCtx.fillRect(0, 0, EVAL_SIZE, EVAL_SIZE);
+      offscreenCtx.drawImage(
+        img,
+        0,
+        0,
         imgWidth,
         imgHeight,
-        null
+        dx,
+        dy,
+        drawW,
+        drawH
       );
 
-      let topPred = assistedPredictions[0] || { className: "Unknown", probability: 0 };
-      for (let j = 1; j < assistedPredictions.length; j++) {
-        if (assistedPredictions[j].probability > topPred.probability) {
-          topPred = assistedPredictions[j];
+      const { pose, posenetOutput } = await model.estimatePose(offscreenCanvas, flipHorizontal);
+      const rawPredictions = normalizePredictions(await model.predict(posenetOutput));
+      const rawTop = getPredictionTop(rawPredictions);
+      const metrics = extractPoseMetrics(pose);
+      const meta = parseEvalFilenameMeta(file.name);
+
+      pass1Items.push({
+        filename: file.name,
+        member: meta.member,
+        actual_class: meta.actual_class,
+        pose: pose,
+        rawPredictions: rawPredictions,
+        raw_pred: rawTop.className,
+        raw_conf: rawTop.probability,
+        p_upright: getClassProbability(rawPredictions, "01_Upright_Natural"),
+        p_forward: getClassProbability(rawPredictions, "02_Forward_Head"),
+        p_slouched: getClassProbability(rawPredictions, "03_Slouched_Back"),
+        p_side: getClassProbability(rawPredictions, "04_Side_Lean"),
+        vis_ok: Boolean(metrics),
+        metrics: metrics
+      });
+    }
+
+    // Pass 2: Leak-free leave-one-out per-member upright baseline + calibrated geometric tie-breaker
+    dom.evalStatusText.textContent =
+      "Pass 2/2: Computing leave-one-out calibrated baselines...";
+
+    for (let i = 0; i < pass1Items.length; i++) {
+      const item = pass1Items[i];
+      let calPred = item.raw_pred;
+      let calConf = item.raw_conf;
+
+      if (item.vis_ok && item.member !== "unknown") {
+        const baselineSamples = [];
+        for (let j = 0; j < pass1Items.length; j++) {
+          if (j === i) {
+            continue;
+          }
+          const cand = pass1Items[j];
+          if (
+            cand.member === item.member &&
+            cand.actual_class === "01_Upright_Natural" &&
+            cand.vis_ok &&
+            cand.metrics
+          ) {
+            baselineSamples.push(cand.metrics);
+          }
+        }
+
+        if (baselineSamples.length > 0) {
+          const memberBaseline = {
+            baseEyeDist: computeSimpleMean(baselineSamples.map(function (m) { return m.eyeDist; })),
+            baseNeckRatio: computeSimpleMean(baselineSamples.map(function (m) { return m.neckRatio; })),
+            baseShoulderTiltRatio: computeSimpleMean(baselineSamples.map(function (m) { return m.shoulderTiltRatio; })),
+            baseShoulderMidY: computeSimpleMean(baselineSamples.map(function (m) { return m.shoulderMidY; })),
+            baseShoulderWidth: computeSimpleMean(baselineSamples.map(function (m) { return m.shoulderWidth; }))
+          };
+
+          const calPredictions = applyGeometricAssist(
+            item.rawPredictions,
+            item.pose,
+            EVAL_SIZE,
+            EVAL_SIZE,
+            memberBaseline
+          );
+          const calTop = getPredictionTop(calPredictions);
+          calPred = calTop.className;
+          calConf = calTop.probability;
         }
       }
 
       const record = {
-        filename: file.name,
-        predicted_class: topPred.className,
-        confidence: Number(topPred.probability.toFixed(4)),
-        model_version: CONFIG.MODEL_VERSION
+        filename: item.filename,
+        member: item.member,
+        actual_class: item.actual_class,
+        raw_pred: item.raw_pred,
+        raw_conf: item.raw_conf,
+        cal_pred: calPred,
+        cal_conf: calConf,
+        p_upright: item.p_upright,
+        p_forward: item.p_forward,
+        p_slouched: item.p_slouched,
+        p_side: item.p_side,
+        vis_ok: item.vis_ok,
+        eye_dist: item.metrics ? item.metrics.eyeDist : null,
+        neck_ratio: item.metrics ? item.metrics.neckRatio : null,
+        shoulder_tilt_ratio: item.metrics ? item.metrics.shoulderTiltRatio : null,
+        shoulder_width: item.metrics ? item.metrics.shoulderWidth : null
       };
+
       state.evalResults.push(record);
       appendEvalTableRow(record);
     }
 
     dom.evalStatusText.textContent =
-      "Completed " + state.evalResults.length + " image(s) with " + CONFIG.MODEL_VERSION + ".";
+      "Completed " + state.evalResults.length + " image(s) (Raw TM + Leave-One-Out Calibrated).";
     dom.evalDownloadBtn.disabled = state.evalResults.length === 0;
   } catch (err) {
     dom.evalError.textContent = err.message || "Batch evaluation failed.";
@@ -3197,21 +3651,19 @@ function appendEvalTableRow(record) {
   const tdFile = document.createElement("td");
   tdFile.textContent = record.filename;
 
-  const tdClass = document.createElement("td");
-  tdClass.textContent = record.predicted_class;
+  const tdActual = document.createElement("td");
+  tdActual.textContent = record.actual_class;
 
-  const tdConf = document.createElement("td");
-  tdConf.className = "num-col";
-  tdConf.textContent =
-    (record.confidence * 100).toFixed(1) + "% (" + record.confidence.toFixed(4) + ")";
+  const tdRaw = document.createElement("td");
+  tdRaw.textContent = record.raw_pred + " (" + (record.raw_conf * 100).toFixed(1) + "%)";
 
-  const tdVer = document.createElement("td");
-  tdVer.textContent = record.model_version;
+  const tdCal = document.createElement("td");
+  tdCal.textContent = record.cal_pred + " (" + (record.cal_conf * 100).toFixed(1) + "%)";
 
   tr.appendChild(tdFile);
-  tr.appendChild(tdClass);
-  tr.appendChild(tdConf);
-  tr.appendChild(tdVer);
+  tr.appendChild(tdActual);
+  tr.appendChild(tdRaw);
+  tr.appendChild(tdCal);
   dom.evalTableBody.appendChild(tr);
 }
 
@@ -3223,19 +3675,37 @@ function escapeCsvCell(value) {
   return str;
 }
 
+function formatCsvMetric(val) {
+  return typeof val === "number" && Number.isFinite(val) ? val.toFixed(4) : "";
+}
+
 function downloadEvaluationCSV() {
   if (state.evalResults.length === 0) {
     return;
   }
 
-  const lines = ["filename,predicted_class,confidence,model_version"];
+  const lines = [
+    "filename,member,actual_class,raw_pred,raw_conf,cal_pred,cal_conf,p_upright,p_forward,p_slouched,p_side,vis_ok,eye_dist,neck_ratio,shoulder_tilt_ratio,shoulder_width"
+  ];
   state.evalResults.forEach(function (row) {
     lines.push(
       [
         escapeCsvCell(row.filename),
-        escapeCsvCell(row.predicted_class),
-        row.confidence.toFixed(4),
-        escapeCsvCell(row.model_version)
+        escapeCsvCell(row.member),
+        escapeCsvCell(row.actual_class),
+        escapeCsvCell(row.raw_pred),
+        row.raw_conf.toFixed(4),
+        escapeCsvCell(row.cal_pred),
+        row.cal_conf.toFixed(4),
+        row.p_upright.toFixed(4),
+        row.p_forward.toFixed(4),
+        row.p_slouched.toFixed(4),
+        row.p_side.toFixed(4),
+        row.vis_ok ? "true" : "false",
+        formatCsvMetric(row.eye_dist),
+        formatCsvMetric(row.neck_ratio),
+        formatCsvMetric(row.shoulder_tilt_ratio),
+        formatCsvMetric(row.shoulder_width)
       ].join(",")
     );
   });
@@ -3244,10 +3714,9 @@ function downloadEvaluationCSV() {
   const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
   const url = URL.createObjectURL(blob);
 
-  const versionSlug = CONFIG.MODEL_VERSION.toLowerCase().includes("v2") ? "v2" : "v1";
   const link = document.createElement("a");
   link.href = url;
-  link.download = "unseen_eval_" + versionSlug + ".csv";
+  link.download = "ergoguard_unseen_80_eval.csv";
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);

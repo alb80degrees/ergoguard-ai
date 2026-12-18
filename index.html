@@ -61,26 +61,64 @@
         <div class="idle-copy-col">
           <h1 id="idle-heading" class="idle-headline">Check your desk posture while you study.</h1>
           <p class="idle-lead">
-            ErgoGuard AI tracks your upper-body posture locally in your browser. Before monitoring begins, we run a quick 2-second upright calibration to match your desk height and webcam angle.
+            Real-time posture feedback in your browser. Calibrate upright in 3 seconds, then live tracking starts automatically.
           </p>
 
           <div class="idle-action-row">
             <button type="button" id="begin-calibration-btn" class="btn btn-primary idle-cta-btn">Begin calibration</button>
-            <span class="idle-privacy-note">Runs locally. No video is recorded or uploaded.</span>
+            <span class="idle-privacy-note">No video leaves your device.</span>
           </div>
 
           <div class="idle-setup-strip" aria-label="Setup guidelines">
             <div class="idle-setup-item">
+              <div class="idle-setup-icon" aria-hidden="true">
+                <svg viewBox="0 0 20 20" width="24" height="24" shape-rendering="crispEdges" fill="currentColor" focusable="false">
+                  <rect x="2" y="15" width="16" height="2"/>
+                  <rect x="3" y="8" width="8" height="5"/>
+                  <rect x="11" y="9" width="2" height="3"/>
+                  <rect x="13" y="8" width="2" height="5"/>
+                  <rect x="6" y="13" width="2" height="2"/>
+                  <rect x="15" y="5" width="2" height="2"/>
+                  <rect x="13" y="3" width="2" height="2"/>
+                </svg>
+              </div>
               <h2 class="idle-setup-title">Camera angle</h2>
-              <p class="idle-setup-text">Straight-on laptop view or 45-degree desk angle.</p>
+              <p class="idle-setup-text">Front or 45-degree view</p>
             </div>
             <div class="idle-setup-item">
+              <div class="idle-setup-icon" aria-hidden="true">
+                <svg viewBox="0 0 20 20" width="24" height="24" shape-rendering="crispEdges" fill="currentColor" focusable="false">
+                  <rect x="2" y="2" width="4" height="2"/>
+                  <rect x="2" y="4" width="2" height="2"/>
+                  <rect x="14" y="2" width="4" height="2"/>
+                  <rect x="16" y="4" width="2" height="2"/>
+                  <rect x="2" y="16" width="4" height="2"/>
+                  <rect x="2" y="14" width="2" height="2"/>
+                  <rect x="14" y="16" width="4" height="2"/>
+                  <rect x="16" y="14" width="2" height="2"/>
+                  <rect x="8" y="6" width="4" height="4"/>
+                  <rect x="6" y="11" width="8" height="4"/>
+                </svg>
+              </div>
               <h2 class="idle-setup-title">Framing</h2>
-              <p class="idle-setup-text">Keep your face, ears, and both shoulders inside the frame.</p>
+              <p class="idle-setup-text">Face and shoulders in frame</p>
             </div>
             <div class="idle-setup-item">
+              <div class="idle-setup-icon" aria-hidden="true">
+                <svg viewBox="0 0 20 20" width="24" height="24" shape-rendering="crispEdges" fill="currentColor" focusable="false">
+                  <rect x="9" y="2" width="2" height="2"/>
+                  <rect x="9" y="16" width="2" height="2"/>
+                  <rect x="2" y="9" width="2" height="2"/>
+                  <rect x="16" y="9" width="2" height="2"/>
+                  <rect x="4" y="4" width="2" height="2"/>
+                  <rect x="14" y="4" width="2" height="2"/>
+                  <rect x="4" y="14" width="2" height="2"/>
+                  <rect x="14" y="14" width="2" height="2"/>
+                  <rect x="7" y="7" width="6" height="6"/>
+                </svg>
+              </div>
               <h2 class="idle-setup-title">Lighting</h2>
-              <p class="idle-setup-text">Face your room light so your upper body stays clear.</p>
+              <p class="idle-setup-text">Light in front of you</p>
             </div>
           </div>
         </div>
@@ -197,9 +235,20 @@
 
           <!-- Screen 2 Right Panel: Active Calibration Setup -->
           <div id="calibration-panel" class="panel-card calibration-card">
-            <h2 class="calibration-heading">Capture Upright Baseline</h2>
+            <div class="calibration-steps" aria-label="Calibration steps">
+              <span id="cal-step-1" class="calibration-step is-current">
+                <span class="calibration-step-num mono-data">1</span>
+                <span>Sit tall</span>
+              </span>
+              <span class="calibration-step-arrow" aria-hidden="true">&rarr;</span>
+              <span id="cal-step-2" class="calibration-step">
+                <span class="calibration-step-num mono-data">2</span>
+                <span>Capture (3s)</span>
+              </span>
+            </div>
+            <h2 class="calibration-heading">Capture upright baseline</h2>
             <p class="calibration-instruction">
-              Position head, ears, and shoulders inside the frame. Sit comfortably upright and look straight at your screen.
+              Sit comfortably upright, then click Capture upright baseline.
             </p>
 
             <div class="readiness-badges" aria-label="PoseNet readiness">
@@ -227,9 +276,12 @@
             </div>
 
             <div class="calibration-actions">
-              <button type="button" id="capture-baseline-btn" class="btn btn-primary" disabled>Capture Upright Baseline</button>
+              <button type="button" id="capture-baseline-btn" class="btn btn-primary" disabled>Capture upright baseline</button>
               <button type="button" id="cancel-calibration-btn" class="btn btn-secondary">Cancel</button>
             </div>
+            <p id="calibration-waiting-note" class="calibration-waiting-note">
+              Live tracking starts after calibration.
+            </p>
           </div>
 
           <!-- Screen 3 Right Panel: Live Posture Monitoring Dashboard -->
@@ -279,8 +331,14 @@
 
               <!-- Card 2: 20-20-20 Break Timer -->
               <div class="panel-card timer-card" id="break-card">
-                <span class="timer-card-title">20-20-20 Break Timer</span>
-                <div id="break-timer-value" class="timer-readout mono-data">20:00</div>
+                <div class="timer-card-header">
+                  <span class="timer-card-title">20-20-20 break timer</span>
+                  <span id="break-running-badge" class="break-running-badge" hidden>
+                    <span class="break-running-dot" aria-hidden="true"></span>
+                    <span>Running</span>
+                  </span>
+                </div>
+                <div id="break-timer-value" class="timer-readout timer-readout-break mono-data">20:00</div>
                 <div class="micro-btn-group" role="group" aria-label="20-20-20 break timer controls">
                   <button type="button" id="break-start-btn" class="micro-btn">Start</button>
                   <button type="button" id="break-pause-btn" class="micro-btn" disabled>Pause</button>
@@ -339,6 +397,13 @@
           <span id="eval-status-text" class="eval-status mono-data">No images selected.</span>
         </div>
 
+        <p class="evaluator-help">
+          <label for="eval-mirror-checkbox" style="display: inline-flex; align-items: center; gap: 8px; cursor: pointer;">
+            <input type="checkbox" id="eval-mirror-checkbox">
+            <span>Mirror uploaded images horizontally</span>
+          </label>
+        </p>
+
         <div id="eval-error" class="eval-error-box" role="alert" hidden></div>
 
         <div id="eval-table-wrapper" class="eval-table-wrapper" hidden>
@@ -346,9 +411,9 @@
             <thead>
               <tr>
                 <th scope="col">Filename</th>
-                <th scope="col">Predicted class</th>
-                <th scope="col" class="num-col">Confidence</th>
-                <th scope="col">Model version</th>
+                <th scope="col">Actual</th>
+                <th scope="col">Raw TM</th>
+                <th scope="col">Calibrated</th>
               </tr>
             </thead>
             <tbody id="eval-table-body"></tbody>
@@ -378,7 +443,7 @@
           <h3 class="about-heading">How it works and your privacy</h3>
           <ul class="about-list">
             <li>Runs locally in your browser using TensorFlow.js and a custom Teachable Machine Pose model.</li>
-            <li>Combines model predictions with your 1-second upright calibration ratios so it works on both straight-on and angled webcams.</li>
+            <li>Combines model predictions with your 3-second upright calibration ratios so it works on both straight-on and angled webcams.</li>
             <li>Zero video frames are recorded, stored, or sent to any server.</li>
           </ul>
           <p class="about-text">
@@ -463,6 +528,16 @@
               <span class="setting-desc">Play chimes for 10-second drift and 20-20-20 breaks.</span>
             </div>
             <button type="button" id="setting-audio" class="switch-btn" role="switch" aria-checked="true" aria-label="Audio alerts">
+              <span class="switch-thumb" aria-hidden="true"></span>
+            </button>
+          </div>
+
+          <div class="setting-row">
+            <div class="setting-info">
+              <span class="setting-label">Repeat alert chime</span>
+              <span class="setting-desc">Repeat alert chime every 10s until upright.</span>
+            </div>
+            <button type="button" id="setting-repeat-chime" class="switch-btn" role="switch" aria-checked="true" aria-label="Repeat alert chime every 10s until upright">
               <span class="switch-thumb" aria-hidden="true"></span>
             </button>
           </div>
